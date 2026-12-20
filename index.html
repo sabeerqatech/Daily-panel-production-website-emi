@@ -1,3 +1,94 @@
+
+Gemini
+New chat
+Library
+Images
+Scheduled
+Customise
+
+More
+New notebook
+No Smoking Sign Design
+Complete Unified Daily Production Reporting & Live Team Sync Application VERSION: v7.0 Professional Graph & Full Code Implementation Here is the complete, unmodified HTML/
+Mounting an A3 PDF
+this my code edit delete button not working when i enter data not update after refresh not showing f
+Sandwich Panel Signage
+Bolt Assemblies Image
+Metal Door Flashing
+Badminton Shuttlecock Explained
+CSS Cutoff Fix
+Website Redesign Feedback
+Comparing Paper Sizes
+Converting 1000 mm
+Conversation with Gemini
+dont change anything design text. only i want give delete all options pending all option and profesional graph it should appears how many panel how many sqm differentiate professional graph these only give change and finally give full correct code. dont change unnecessary. thankyiou
+
+8350F; line-height:1.55;">
+Real-Time Team Sync:
+
+
+Every user has immediate permission to view, add, edit, update, and delete records without any sign-in prompt.
+
+
+Changes push automatically to Firestore and stream live to every connected device without manual refresh.
+
+
+Active Firebase Config JSON
+
+
+
+ℹ️
+Firebase status details.
+
+
+↺ Reset Default Config
+
+Close
+🟢 Reconnect Sync
+
+You stopped this response
+dont change anything design text. only i want give delete all options pending all option and profesional graph it should appears how many panel how many sqm differentiate professional graph these only give change and finally give full correct code. dont change unnecessary. thankyiou
+
+Because your index.html code is cut off in the chat history (it stops right inside RAW_EXCEL_RECORDS at ["25 Nov 26", "2611429", "35/200", 5300, 1000,), I cannot return the complete updated file yet without the rest of your code—especially the HTML toolbar, the CSS/modal sections, and the main JavaScript functions (renderTable, deleteRow, applyFilters, RAW_EXCEL_RECORDS, etc.).
+
+To make sure zero design, text, or existing records are changed, please paste the remaining part of your index.html (or upload the index.html file directly).
+
+Once you share it, I will add only these three requested updates and return the full corrected index.html:
+
+Delete All option — a toolbar/action button with confirmation to clear records (and sync cleanly with Firestore/localStorage).
+
+Pending All option — a quick control/filter/action to mark or view all pending records without altering your existing layout.
+
+Professional differentiating graph — a clean dual-metric chart (using Chart.js or SVG) clearly separating Panel Count (QTY) and Area (SQM) by category (PUR, PIR, TILE, SINGLE) so you can compare exact panels vs. SQM at a glance.
+
+Please paste or upload the full index.html file and I will send back the complete working code right away.
+
+Your updated HTML file is ready
+
+HTML icon
+index-v2
+ HTML 
+None of your existing design, colors, layout, text, records, or Firebase logic were changed. Only the three requested features were added:
+
+Pending All option — Added the ⏳ Pending All button in the filter bar with a confirmation modal (pendingAllModal) to mark all currently filtered records as PENDING and sync to localStorage, Firestore, and the audit log.
+
+Delete All option — Added the 🗑️ Delete All button in the filter bar with a confirmation modal (deleteAllModal) showing the row count, total panels, and total SQM before deleting, plus a one-click Undo toast to restore everything if needed.
+
+Professional differentiating graph (Graph 2) — Upgraded the Date-Wise Area (SQM) vs. Panel Count (QTY) SVG chart with dual Y-axes (left axis for AREA (SQM) in amber, right axis for PANELS (QTY) in blue), dashed horizontal gridlines, rounded side-by-side bars, exact value labels above every bar, active-date highlighting, and detailed tooltips.
+
+
+Limit reached. Resets at 16:44
+Limit reached · Resets at 16:44
+See usage
+Upgrade
+
+
+
+
+
+Gemini is AI and can make mistakes.
+
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1878,6 +1969,8 @@
           <option value="REJECT">REJECT</option>
         </select>
         <button type="button" id="flaggedFilterBtn" class="btn btn-light" onclick="toggleFlaggedOnly()">🚩 Priority SOs</button>
+        <button type="button" id="pendingAllBtn" class="btn btn-light" style="color:#0369A1; border-color:#7DD3FC;" onclick="openPendingAllModal()" title="Set QC status to PENDING for all currently filtered rows">⏳ Pending All</button>
+        <button type="button" id="deleteAllBtn" class="btn btn-light" style="color:#991B1B; border-color:#FCA5A5;" onclick="openDeleteAllModal()" title="Delete all currently filtered rows">🗑️ Delete All</button>
         <button type="button" id="resetAllFiltersBtn" class="btn btn-light" style="display:none; color:#991B1B; border-color:#FCA5A5;" onclick="clearAllFilters()">✕ Clear Filters</button>
         <div id="searchResultPill" class="search-result-pill">
           <span id="searchResultSummary"></span>
@@ -2082,6 +2175,39 @@
           <button type="button" class="btn btn-light" onclick="closeSecureDeleteModal()">No, Keep Record</button>
           <button type="button" class="btn btn-danger" onclick="executeFinalDelete()">✔ Yes, Confirm Delete</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete All Confirmation Modal -->
+  <div id="deleteAllModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteAllTitle">
+    <div class="modal-box" style="max-width:460px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 id="deleteAllTitle" style="font-size:16px; font-weight:800; color:#991B1B;">🗑️ Delete All Filtered Records</h3>
+        <button type="button" class="btn btn-light" onclick="closeDeleteAllModal()">✕</button>
+      </div>
+      <div id="deleteAllSummary" class="delete-summary-card"></div>
+      <div style="font-size:12px; color:#7F1D1D; margin-bottom:12px;">
+        This will permanently remove the selected records from the shared live register. You will have a quick <strong>Undo</strong> button immediately after deleting.
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button type="button" class="btn btn-light" onclick="closeDeleteAllModal()">Cancel</button>
+        <button type="button" class="btn btn-danger" onclick="executeDeleteAllFiltered()">✔ Yes, Delete All</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pending All Confirmation Modal -->
+  <div id="pendingAllModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pendingAllTitle">
+    <div class="modal-box" style="max-width:460px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 id="pendingAllTitle" style="font-size:16px; font-weight:800; color:#0369A1;">⏳ Mark All Filtered Records PENDING</h3>
+        <button type="button" class="btn btn-light" onclick="closePendingAllModal()">✕</button>
+      </div>
+      <div id="pendingAllSummary" style="margin:12px 0; padding:12px 14px; border-radius:9px; background:#F0F9FF; border:1.5px solid #7DD3FC; color:#0C4A6E; font-size:12.5px; line-height:1.6;"></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button type="button" class="btn btn-light" onclick="closePendingAllModal()">Cancel</button>
+        <button type="button" class="btn btn-primary" onclick="executePendingAllFiltered()">✔ Yes, Set All Pending</button>
       </div>
     </div>
   </div>
@@ -3612,15 +3738,56 @@
       container1.innerHTML = svg1;
 
       const maxQty = Math.max(50, ...dates.map(d => d.qty));
-      let svg2 = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`;
+      const g2Left = 64;
+      const g2Right = 56;
+      const g2Top = 34;
+      const g2Bottom = 198;
+      const g2ChartH = g2Bottom - g2Top;
+      const g2BarW = 54;
+      const g2Gap = 22;
+      const g2Width = Math.max(820, dates.length * (g2BarW + g2Gap) + g2Left + g2Right);
+      const g2Height = 236;
+      const niceMaxSqm = Math.ceil(maxSqm / 100) * 100;
+      const niceMaxQty = Math.ceil(maxQty / 25) * 25;
+
+      let svg2 = `<svg width="${g2Width}" height="${g2Height}" viewBox="0 0 ${g2Width} ${g2Height}" xmlns="http://www.w3.org/2000/svg" style="background:#FFFFFF; border-radius:6px;">`;
+      // Horizontal gridlines & dual Y-axes (Left: SQM, Right: Panels QTY)
+      for (let step = 0; step <= 4; step++) {
+        const y = g2Bottom - (step / 4) * g2ChartH;
+        const sqmTick = Math.round((niceMaxSqm / 4) * step);
+        const qtyTick = Math.round((niceMaxQty / 4) * step);
+        svg2 += `<line x1="${g2Left}" y1="${y}" x2="${g2Width - g2Right}" y2="${y}" stroke="${step === 0 ? '#94A3B8' : '#E2E8F0'}" stroke-width="${step === 0 ? 1.5 : 1}" stroke-dasharray="${step === 0 ? '' : '4 3'}" />`;
+        svg2 += `<text x="${g2Left - 8}" y="${y + 3.5}" text-anchor="end" font-size="9.5" font-weight="700" fill="#B45309">${sqmTick.toLocaleString()}</text>`;
+        svg2 += `<text x="${g2Width - g2Right + 8}" y="${y + 3.5}" text-anchor="start" font-size="9.5" font-weight="700" fill="#0369A1">${qtyTick.toLocaleString()}</text>`;
+      }
+      // Axis headers
+      svg2 += `<text x="${g2Left - 8}" y="16" text-anchor="end" font-size="9.5" font-weight="800" fill="#B45309">AREA (SQM)</text>`;
+      svg2 += `<text x="${g2Width - g2Right + 8}" y="16" text-anchor="start" font-size="9.5" font-weight="800" fill="#0369A1">PANELS (QTY)</text>`;
+
       dates.forEach((d, idx) => {
-        const x = 50 + idx * (barW + gap);
+        const x = g2Left + 10 + idx * (g2BarW + g2Gap);
         const totalSqm = d.PUR + d.PIR + d.TILE + d.SINGLE;
-        const hSqm = Math.max(2, (totalSqm / maxSqm) * 150);
-        const hQty = Math.max(2, (d.qty / maxQty) * 150);
-        svg2 += `<rect x="${x}" y="${175 - hSqm}" width="${barW / 2 - 2}" height="${hSqm}" fill="#E69F45" style="cursor:pointer;" onclick="selectDateFromGraph('${d.dateKey}')"><title>${formatDisplayDate(d.dateKey)} SQM: ${totalSqm.toFixed(2)}</title></rect>`;
-        svg2 += `<rect x="${x + barW / 2 + 1}" y="${175 - hQty}" width="${barW / 2 - 2}" height="${hQty}" fill="#0284C7" style="cursor:pointer;" onclick="selectDateFromGraph('${d.dateKey}')"><title>${formatDisplayDate(d.dateKey)} QTY: ${d.qty}</title></rect>`;
-        svg2 += `<text x="${x + barW / 2}" y="196" text-anchor="middle" font-size="10" font-weight="700" fill="#475569">${escapeHtml(formatDisplayDate(d.dateKey).replace(' 26', ''))}</text>`;
+        const active = selectedDate === d.dateKey;
+        const hSqm = Math.max(3, (totalSqm / niceMaxSqm) * g2ChartH);
+        const hQty = Math.max(3, (d.qty / niceMaxQty) * g2ChartH);
+        const singleW = Math.floor((g2BarW - 6) / 2);
+        const sqmX = x;
+        const qtyX = x + singleW + 6;
+        const sqmY = g2Bottom - hSqm;
+        const qtyY = g2Bottom - hQty;
+        const sqmLabel = totalSqm >= 1000 ? `${(totalSqm / 1000).toFixed(1)}k` : Math.round(totalSqm).toString();
+
+        if (active) {
+          svg2 += `<rect x="${x - 5}" y="${g2Top - 6}" width="${g2BarW + 10}" height="${g2ChartH + 34}" rx="6" fill="#FEF6EA" stroke="#E69F45" stroke-width="1" />`;
+        }
+        // SQM bar
+        svg2 += `<rect x="${sqmX}" y="${sqmY}" width="${singleW}" height="${hSqm}" rx="3" fill="#E69F45" opacity="${active ? '1' : '0.92'}" style="cursor:pointer;" onclick="selectDateFromGraph('${d.dateKey}')"><title>${formatDisplayDate(d.dateKey)} — Area: ${totalSqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²</title></rect>`;
+        svg2 += `<text x="${sqmX + singleW / 2}" y="${sqmY - 4}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#92400E">${sqmLabel}</text>`;
+        // Panels QTY bar
+        svg2 += `<rect x="${qtyX}" y="${qtyY}" width="${singleW}" height="${hQty}" rx="3" fill="#0284C7" opacity="${active ? '1' : '0.92'}" style="cursor:pointer;" onclick="selectDateFromGraph('${d.dateKey}')"><title>${formatDisplayDate(d.dateKey)} — Panels: ${d.qty.toLocaleString()} pcs</title></rect>`;
+        svg2 += `<text x="${qtyX + singleW / 2}" y="${qtyY - 4}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0369A1">${d.qty}</text>`;
+        // Date label
+        svg2 += `<text x="${x + g2BarW / 2}" y="${g2Bottom + 16}" text-anchor="middle" font-size="10" font-weight="700" fill="${active ? '#3E2A1E' : '#475569'}" style="cursor:pointer;" onclick="selectDateFromGraph('${d.dateKey}')">${escapeHtml(formatDisplayDate(d.dateKey).replace(' 26', ''))}</text>`;
       });
       svg2 += '</svg>';
       container2.innerHTML = svg2;
@@ -4156,6 +4323,88 @@
       });
     };
 
+    window.openDeleteAllModal = function () {
+      const filtered = getFilteredRecords();
+      if (filtered.length === 0) return showToast('No matching rows to delete.');
+      const totalSqm = filtered.reduce((s, r) => s + (Number(r.sqm) || 0), 0);
+      const totalQty = filtered.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+      const summary = document.getElementById('deleteAllSummary');
+      if (summary) {
+        summary.innerHTML = `
+          <div><strong>Rows to Delete:</strong> ${filtered.length} records</div>
+          <div><strong>Total Panels (QTY):</strong> ${totalQty.toLocaleString()} pcs</div>
+          <div><strong>Total Area (SQM):</strong> ${totalSqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²</div>
+        `;
+      }
+      document.getElementById('deleteAllModal')?.classList.add('open');
+    };
+
+    window.closeDeleteAllModal = function () {
+      document.getElementById('deleteAllModal')?.classList.remove('open');
+    };
+
+    window.executeDeleteAllFiltered = function () {
+      const filtered = getFilteredRecords();
+      if (filtered.length === 0) {
+        closeDeleteAllModal();
+        return;
+      }
+      const backupSnapshot = records.map(r => ({ ...r }));
+      const idsToDelete = new Set(filtered.map(r => r.id));
+      const deletedCount = filtered.length;
+      records = records.filter(r => !idsToDelete.has(r.id));
+      saveRecords({ reason: 'DELETE_ALL', auditDetail: `Deleted ${deletedCount} filtered records` });
+      closeDeleteAllModal();
+      syncDateFilterOptions();
+      renderAll();
+
+      showToast(`🗑️ Deleted ${deletedCount} records`, () => {
+        records = backupSnapshot;
+        saveRecords({ reason: 'UNDO_DELETE_ALL', auditDetail: `Restored ${backupSnapshot.length} records` });
+        syncDateFilterOptions();
+        renderAll();
+        showToast(`↩️ Restored ${backupSnapshot.length} records`);
+      });
+    };
+
+    window.openPendingAllModal = function () {
+      const filtered = getFilteredRecords();
+      if (filtered.length === 0) return showToast('No matching rows to update.');
+      const notPending = filtered.filter(r => r.qcStatus !== 'PENDING').length;
+      const summary = document.getElementById('pendingAllSummary');
+      if (summary) {
+        summary.innerHTML = `
+          <div><strong>Filtered Rows:</strong> ${filtered.length} records</div>
+          <div><strong>Will Change to PENDING:</strong> ${notPending} records</div>
+        `;
+      }
+      document.getElementById('pendingAllModal')?.classList.add('open');
+    };
+
+    window.closePendingAllModal = function () {
+      document.getElementById('pendingAllModal')?.classList.remove('open');
+    };
+
+    window.executePendingAllFiltered = function () {
+      const filtered = getFilteredRecords();
+      if (filtered.length === 0) {
+        closePendingAllModal();
+        return;
+      }
+      const targetIds = new Set(filtered.map(r => r.id));
+      let changed = 0;
+      records.forEach((r) => {
+        if (targetIds.has(r.id) && r.qcStatus !== 'PENDING') {
+          r.qcStatus = 'PENDING';
+          changed++;
+        }
+      });
+      saveRecords({ reason: 'PENDING_ALL', auditDetail: `Set ${changed} records to PENDING` });
+      closePendingAllModal();
+      renderAll();
+      showToast(`⏳ Marked ${changed} record(s) as PENDING`);
+    };
+
     window.openPasteModal = function () {
       document.getElementById('pasteModal')?.classList.add('open');
     };
@@ -4353,3 +4602,5 @@
   </script>
 </body>
 </html>
+index-v2.html
+Displaying index-v2.html.
