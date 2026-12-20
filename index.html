@@ -28,7 +28,7 @@
       --single-bg: #FCE7F3;
     }
 
-- {
+    * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
@@ -2154,8 +2154,8 @@
       </div>
       <div style="margin-top:8px; padding:9px 12px; border-radius:8px; background:#FEF6EA; border:1px solid #E69F45; font-size:11.5px; color:#78350F; line-height:1.55;">
         <strong>Real-Time Team Sync:</strong><br/>
-- Every user has immediate permission to view, add, edit, update, and delete records without any sign-in prompt.<br/>
-- Changes push automatically to Firestore and stream live to every connected device without manual refresh.
+        • Every user has immediate permission to view, add, edit, update, and delete records without any manual login prompt.<br/>
+        • Changes push automatically to Firestore and stream live to every connected device without manual refresh.
       </div>
       <div class="form-group" style="margin-top:8px;">
         <label for="firebaseConfigTextarea">Active Firebase Config JSON</label>
@@ -2178,41 +2178,52 @@
   <!-- Toast Notification -->
   <div id="toastMsg" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- Shared Live Cloud Sync Module (Verified Firebase SDK v11.6.1 + Anonymous Session + Live Read/Write Firestore Sync) -->
+  <!-- Single Unified Firebase SDK v11.6.1 Module: Anonymous Auth + Live Firestore Real-Time Sync -->
   <script type="module">
     import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
-      initializeAuth,
       getAuth,
       signInAnonymously,
       onAuthStateChanged,
       setPersistence,
-      indexedDBLocalPersistence,
       browserLocalPersistence,
       browserSessionPersistence,
       inMemoryPersistence
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-    const CLOUD_CONFIG_STORAGE_KEY = 'emi_daily_production_firebase_cfg_v1';
+    const CLOUD_CONFIG_STORAGE_KEY = 'emi_daily_production_firebase_cfg_v2';
     const EXPECTED_PROJECT_ID = 'emi-daily-production';
 
-    // Exact Web App configuration for project: emi-daily-production
+    // Exact current Firebase Web App configuration for emi-daily-production
     const HARDCODED_FIREBASE_CONFIG = {
-      apiKey: "AIzaSyDJtjATu6Nvja-_IOTCOg6I79HJMW2zoGI",
+      apiKey: "AIzaSyCvUB4ehXFUY3OGBb6nTaC192EtGu9YnqI",
       authDomain: "emi-daily-production.firebaseapp.com",
       projectId: "emi-daily-production",
       storageBucket: "emi-daily-production.firebasestorage.app",
-      messagingSenderId: "1066408482889",
-      appId: "1:1066408482889:web:5cc3cc2ea661923b7b8798"
+      messagingSenderId: "221572008126",
+      appId: "1:221572008126:web:e9ee9927d65b3c3915b6ef"
     };
 
-    // Shared Firestore document path for real-time team collaboration
-    const FIRESTORE_COLLECTION_PATH = ['artifacts', 'emi-daily-production', 'public', 'data', 'emi_production_report', 'shared_live_v1'];
+    // Single shared Firestore document path for live team collaboration across all devices
+    const FIRESTORE_DOC_SEGMENTS = [
+      'artifacts',
+      'emi-daily-production',
+      'public',
+      'data',
+      'emi_production_report',
+      'shared_live_v1'
+    ];
 
     let firebaseApp = null;
-    let db = null;
     let auth = null;
+    let db = null;
     let currentUser = null;
     let sharedDocRef = null;
     let unsubscribeSnapshot = null;
@@ -2249,6 +2260,18 @@
       }
     }
 
+    function normalizeFirebaseConfig(inputCfg) {
+      const src = (inputCfg && typeof inputCfg === 'object') ? inputCfg : {};
+      return {
+        apiKey: String(src.apiKey || HARDCODED_FIREBASE_CONFIG.apiKey).trim(),
+        authDomain: String(src.authDomain || HARDCODED_FIREBASE_CONFIG.authDomain).trim(),
+        projectId: String(src.projectId || EXPECTED_PROJECT_ID).trim(),
+        storageBucket: String(src.storageBucket || HARDCODED_FIREBASE_CONFIG.storageBucket).trim(),
+        messagingSenderId: String(src.messagingSenderId || HARDCODED_FIREBASE_CONFIG.messagingSenderId).trim(),
+        appId: String(src.appId || HARDCODED_FIREBASE_CONFIG.appId).trim()
+      };
+    }
+
     function resolveFirebaseConfig() {
       try {
         const savedRaw = localStorage.getItem(CLOUD_CONFIG_STORAGE_KEY);
@@ -2258,13 +2281,10 @@
             parsedSaved &&
             parsedSaved.apiKey === HARDCODED_FIREBASE_CONFIG.apiKey &&
             parsedSaved.projectId === EXPECTED_PROJECT_ID &&
-            parsedSaved.appId === HARDCODED_FIREBASE_CONFIG.appId
+            parsedSaved.appId === HARDCODED_FIREBASE_CONFIG.appId &&
+            parsedSaved.messagingSenderId === HARDCODED_FIREBASE_CONFIG.messagingSenderId
           ) {
-            return {
-              ...HARDCODED_FIREBASE_CONFIG,
-              ...parsedSaved,
-              projectId: EXPECTED_PROJECT_ID
-            };
+            return normalizeFirebaseConfig(parsedSaved);
           }
         }
       } catch (e) {}
@@ -2275,40 +2295,38 @@
       if (!a || !b) return false;
       return (
         a.apiKey === b.apiKey &&
-        a.projectId === b.projectId &&
         a.authDomain === b.authDomain &&
+        a.projectId === b.projectId &&
+        a.storageBucket === b.storageBucket &&
+        a.messagingSenderId === b.messagingSenderId &&
         a.appId === b.appId
       );
     }
 
-    // Single Auth instance per FirebaseApp to avoid duplicate auth instances or persistence races
-    function getSingleAuthForApp(appInstance) {
-      return getAuth(appInstance);
-    }
-
-    // Single Firebase App, Auth, and Firestore instance
+    // Ensure a single FirebaseApp, single Auth instance, and single Firestore instance
     async function ensureFirebaseInstances(firebaseConfig, forceReinit = false) {
-      if (firebaseConfig.projectId !== EXPECTED_PROJECT_ID) {
+      const cfg = normalizeFirebaseConfig(firebaseConfig);
+      if (cfg.projectId !== EXPECTED_PROJECT_ID) {
         throw {
           code: 'auth/invalid-project-id',
-          message: `Expected projectId "${EXPECTED_PROJECT_ID}", received "${firebaseConfig.projectId || 'empty'}".`
+          message: `Expected projectId "${EXPECTED_PROJECT_ID}", received "${cfg.projectId || 'empty'}".`
         };
       }
 
-      if (firebaseApp && !forceReinit && isSameFirebaseConfig(firebaseApp.options, firebaseConfig)) {
-        auth = auth || getSingleAuthForApp(firebaseApp);
+      if (firebaseApp && !forceReinit && isSameFirebaseConfig(firebaseApp.options, cfg)) {
+        auth = auth || getAuth(firebaseApp);
         db = db || getFirestore(firebaseApp);
-        return { app: firebaseApp, auth, db };
+        return { app: firebaseApp, auth, db, config: cfg };
       }
 
       const existingApps = getApps();
       if (!forceReinit && existingApps.length > 0) {
-        const matched = existingApps.find(a => isSameFirebaseConfig(a.options, firebaseConfig));
+        const matched = existingApps.find(a => isSameFirebaseConfig(a.options, cfg));
         if (matched) {
           firebaseApp = matched;
-          auth = getSingleAuthForApp(firebaseApp);
+          auth = getAuth(firebaseApp);
           db = getFirestore(firebaseApp);
-          return { app: firebaseApp, auth, db };
+          return { app: firebaseApp, auth, db, config: cfg };
         }
       }
 
@@ -2324,31 +2342,32 @@
       for (const existing of existingApps) {
         await deleteApp(existing);
       }
+      firebaseApp = null;
       auth = null;
       db = null;
 
-      firebaseApp = initializeApp(firebaseConfig);
-      auth = getSingleAuthForApp(firebaseApp);
+      firebaseApp = initializeApp(cfg);
+      auth = getAuth(firebaseApp);
       db = getFirestore(firebaseApp);
-      return { app: firebaseApp, auth, db };
+      return { app: firebaseApp, auth, db, config: cfg };
     }
 
-    async function configureIframeSafePersistence(authInstance) {
-      const levels = [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence];
-      for (const persistenceMode of levels) {
+    async function configureAuthPersistence(authInstance) {
+      const candidates = [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence];
+      for (const mode of candidates) {
         try {
-          await setPersistence(authInstance, persistenceMode);
-          return persistenceMode;
+          await setPersistence(authInstance, mode);
+          return true;
         } catch (err) {
-          // Continue to next storage persistence level in sandboxed/iframe contexts
+          // Fallback to next persistence mode in restricted or sandboxed browser frames
         }
       }
-      return null;
+      return false;
     }
 
-    // Reuse existing session or sign in anonymously so every employee device is authenticated automatically
-    async function resolveAuthenticatedUser(authInstance) {
-      await configureIframeSafePersistence(authInstance);
+    // Sign in anonymously on load without manual login prompts
+    async function signInTeamAnonymously(authInstance) {
+      await configureAuthPersistence(authInstance);
 
       if (typeof authInstance.authStateReady === 'function') {
         await authInstance.authStateReady();
@@ -2366,7 +2385,7 @@
             unsub();
             resolve(authInstance.currentUser || null);
           }
-        }, 450);
+        }, 400);
         const unsub = onAuthStateChanged(authInstance, (user) => {
           if (!settled && user && user.uid) {
             settled = true;
@@ -2381,30 +2400,37 @@
         return restoredUser;
       }
 
-      const userCredential = await signInAnonymously(authInstance);
-      return (userCredential && userCredential.user) ? userCredential.user : authInstance.currentUser;
+      const cred = await signInAnonymously(authInstance);
+      return (cred && cred.user) ? cred.user : authInstance.currentUser;
     }
 
     function scheduleAutoReconnect(reason) {
+      if (reason === 'auth/admin-restricted-operation') {
+        updateSyncBadge(
+          'local',
+          '⚠️ AUTH RESTRICTED',
+          `Blocked by Firebase/GCP auth policy (${reason}). Check Anonymous sign-in, Authorized domains, and API key restrictions rather than retrying sign-up.`
+        );
+        return;
+      }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        updateSyncBadge('local', '📡 OFFLINE (WAITING FOR NETWORK)', `Offline (${reason}). Will reconnect automatically when internet returns.`);
+        updateSyncBadge('local', '📡 OFFLINE (LOCAL SAFE)', `Offline (${reason}). All 457+ local records remain safe and will sync automatically when online.`);
         return;
       }
       clearTimeout(reconnectTimer);
-      const delayMs = Math.min(20000, 2000 * Math.pow(1.5, reconnectAttempt));
-      reconnectAttempt = Math.min(reconnectAttempt + 1, 6);
+      const delayMs = Math.min(20000, 1800 * Math.pow(1.45, reconnectAttempt));
+      reconnectAttempt = Math.min(reconnectAttempt + 1, 7);
       reconnectTimer = setTimeout(() => {
         initSharedCloudSync({ forceReinit: false, isReconnect: true });
       }, delayMs);
     }
 
-    // Immediate and debounced real-time push to Firestore for all add/edit/update/delete actions
     async function pushRowsToCloud(reason = 'UPDATE') {
       const authedUser = auth ? auth.currentUser : currentUser;
       if (!sharedDocRef || !firestoreConnected || !authedUser || !authedUser.uid || isApplyingRemoteUpdate) return;
 
       try {
-        updateSyncBadge('saving', '⏫ SYNCING LIVE...', `Syncing (${reason}) to shared Firestore database...`);
+        updateSyncBadge('saving', '⏫ SYNCING LIVE...', `Syncing (${reason}) to Firestore for ${EXPECTED_PROJECT_ID}...`);
         const rawRecords = window.getProductionRows ? window.getProductionRows() : [];
 
         const dedupedMap = new Map();
@@ -2426,13 +2452,13 @@
         updateSyncBadge(
           'live',
           '🟢 LIVE FIRESTORE SYNC',
-          `Connected to ${EXPECTED_PROJECT_ID} • Shared Live Database • Last sync: ${new Date().toLocaleTimeString()}`
+          `Connected to ${EXPECTED_PROJECT_ID} (UID: ${authedUser.uid.slice(0, 8)}) • Last sync: ${new Date().toLocaleTimeString()}`
         );
       } catch (err) {
         console.warn('Cloud sync push warning:', err);
         const code = err?.code || err?.message || 'sync-error';
         const originInfo = typeof window !== 'undefined' ? window.location.origin : 'unknown-origin';
-        const diagMsg = `Firestore write issue (${code}) on ${originInfo}. Local storage remains active and will retry automatically.`;
+        const diagMsg = `Firestore write retry (${code}) on ${originInfo}. Local records are safe and will retry automatically.`;
         window.__lastFirebaseSyncError = diagMsg;
         updateSyncBadge('local', `⚠️ SYNC: ${code}`, diagMsg);
         scheduleAutoReconnect(code);
@@ -2462,23 +2488,26 @@
           firestoreConnected = true;
 
           if (!snap.exists()) {
-            const currentRows = window.getProductionRows ? window.getProductionRows() : [];
-            if (currentRows.length > 0) {
+            const localRows = window.getProductionRows ? window.getProductionRows() : [];
+            if (localRows.length > 0) {
               await pushRowsToCloud('INITIAL_SEED');
             }
-            updateSyncBadge('live', '🟢 LIVE FIRESTORE SYNC', `Connected to ${EXPECTED_PROJECT_ID} • Shared Live Database`);
+            updateSyncBadge(
+              'live',
+              '🟢 LIVE FIRESTORE SYNC',
+              `Connected to ${EXPECTED_PROJECT_ID} (UID: ${activeUser.uid.slice(0, 8)}) • Shared Live Database`
+            );
             return;
           }
 
           const data = snap.data() || {};
           if (!Array.isArray(data.records)) return;
 
-          // Ignore echoes of our own write
           if (data.updatedByUid === activeUser.uid && !isApplyingRemoteUpdate) {
             updateSyncBadge(
               'live',
               '🟢 LIVE FIRESTORE SYNC',
-              `Connected to ${EXPECTED_PROJECT_ID} • Shared Live Database • Updated: ${data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'Just now'}`
+              `Connected to ${EXPECTED_PROJECT_ID} (UID: ${activeUser.uid.slice(0, 8)}) • Updated: ${data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'Just now'}`
             );
             return;
           }
@@ -2491,7 +2520,7 @@
             updateSyncBadge(
               'live',
               '🟢 LIVE FIRESTORE SYNC',
-              `Connected to ${EXPECTED_PROJECT_ID} • Shared Live Database • Updated: ${data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'Just now'}`
+              `Connected to ${EXPECTED_PROJECT_ID} (UID: ${activeUser.uid.slice(0, 8)}) • Updated: ${data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'Just now'}`
             );
           } finally {
             setTimeout(() => {
@@ -2504,7 +2533,7 @@
           firestoreConnected = false;
           const code = error?.code || error?.message || 'listener-error';
           const originInfo = typeof window !== 'undefined' ? window.location.origin : 'unknown-origin';
-          const diagMsg = `Firestore listener issue (${code}) on ${originInfo}. Verify Anonymous Auth is enabled and Firestore rules allow read/write for authenticated users.`;
+          const diagMsg = `Firestore listener issue (${code}) on ${originInfo}. Check Firestore Rules (allow read, write: if request.auth != null;) and Authorized Domains.`;
           window.__lastFirebaseSyncError = diagMsg;
           updateSyncBadge('local', `⚠️ FIRESTORE: ${code}`, diagMsg);
           scheduleAutoReconnect(code);
@@ -2512,17 +2541,17 @@
       );
     }
 
-    async function connectFirestore(firebaseConfig) {
+    async function connectFirestore(cfg) {
       if (!db) {
         throw { code: 'firestore/not-initialized', message: 'Firestore instance not initialized.' };
       }
       const authedUser = auth ? auth.currentUser : currentUser;
       if (!authedUser || !authedUser.uid) {
-        throw { code: 'auth/unauthenticated', message: 'Authenticating session before Firestore connection.' };
+        throw { code: 'auth/unauthenticated', message: 'Anonymous session not established.' };
       }
       currentUser = authedUser;
 
-      sharedDocRef = doc(db, ...FIRESTORE_COLLECTION_PATH);
+      sharedDocRef = doc(db, ...FIRESTORE_DOC_SEGMENTS);
       const existingSnap = await getDoc(sharedDocRef);
       firestoreConnected = true;
       reconnectAttempt = 0;
@@ -2538,10 +2567,24 @@
             records: localRows
           });
         }
+      } else {
+        const remoteData = existingSnap.data() || {};
+        if (Array.isArray(remoteData.records) && remoteData.records.length > 0 && typeof window.applyRemoteProductionRows === 'function') {
+          isApplyingRemoteUpdate = true;
+          try {
+            window.applyRemoteProductionRows(remoteData.records, remoteData.updatedBy || 'Cloud');
+          } finally {
+            setTimeout(() => { isApplyingRemoteUpdate = false; }, 120);
+          }
+        }
       }
 
       subscribeToSharedReport();
-      updateSyncBadge('live', '🟢 LIVE FIRESTORE SYNC', `Connected to ${firebaseConfig.projectId} • Shared Live Database (All Employees Full Access)`);
+      updateSyncBadge(
+        'live',
+        '🟢 LIVE FIRESTORE SYNC',
+        `Connected to ${cfg.projectId} (Anonymous UID: ${authedUser.uid.slice(0, 8)}) • Real-time team sync active`
+      );
     }
 
     async function initSharedCloudSync(options = {}) {
@@ -2552,18 +2595,18 @@
 
       isConnectingAuth = true;
       window.__lastFirebaseSyncError = null;
-      const firebaseConfig = overrideConfig || resolveFirebaseConfig();
+      const firebaseConfig = normalizeFirebaseConfig(overrideConfig || resolveFirebaseConfig());
       const originInfo = typeof window !== 'undefined' ? window.location.origin : 'unknown-origin';
 
       try {
-        if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.projectId) {
+        if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
           window.__lastFirebaseSyncError = 'missing-config: Firebase config requires apiKey and projectId.';
           updateSyncBadge('local', '⚠️ MISSING CONFIG', window.__lastFirebaseSyncError);
           return false;
         }
 
         if (firebaseConfig.projectId !== EXPECTED_PROJECT_ID) {
-          window.__lastFirebaseSyncError = `invalid-project-id: Project ID must be "${EXPECTED_PROJECT_ID}" (got "${firebaseConfig.projectId}").`;
+          window.__lastFirebaseSyncError = `invalid-project-id: Expected "${EXPECTED_PROJECT_ID}", got "${firebaseConfig.projectId}".`;
           updateSyncBadge('local', '⚠️ WRONG PROJECT ID', window.__lastFirebaseSyncError);
           return false;
         }
@@ -2581,14 +2624,14 @@
           });
         }
 
-        const signedInUser = await resolveAuthenticatedUser(instances.auth);
+        const signedInUser = await signInTeamAnonymously(instances.auth);
         if (!signedInUser || !signedInUser.uid) {
           firestoreConnected = false;
-          throw { code: 'auth/session-missing', message: 'Could not establish anonymous employee session.' };
+          throw { code: 'auth/anonymous-signin-failed', message: 'Anonymous sign-in returned no user UID.' };
         }
         currentUser = signedInUser;
 
-        await connectFirestore(firebaseConfig);
+        await connectFirestore(instances.config);
         return true;
       } catch (err) {
         firestoreConnected = false;
@@ -2599,15 +2642,21 @@
         const code = err?.code || 'firebase-error';
         const msg = err?.message || String(err);
         if (code === 'auth/admin-restricted-operation') {
-          window.__lastFirebaseSyncError = `${code}: Anonymous sign-in is restricted on this project or domain. Your local 457-record register remains active and editable. Reconnect will retry automatically.`;
-          updateSyncBadge('local', '⚠️ AUTH RESTRICTED (LOCAL ACTIVE)', window.__lastFirebaseSyncError);
+          window.__lastFirebaseSyncError =
+            `${code}: Anonymous sign-up was rejected by Firebase/Identity Toolkit for API key ${firebaseConfig.apiKey} on ${originInfo}.\n` +
+            `Where to check:\n` +
+            `1. Firebase Console -> Authentication -> Sign-in method -> ensure "Anonymous" is Enabled and saved.\n` +
+            `2. Firebase Console -> Authentication -> Settings -> Authorized domains -> ensure this site/embed domain (${originInfo}) is listed.\n` +
+            `3. Google Cloud Console -> APIs & Services -> Credentials -> API key ${firebaseConfig.apiKey}: verify API restrictions allow Identity Toolkit API and HTTP referrers allow ${originInfo}.\n` +
+            `4. Check Identity Platform / App Check enforcement if enabled in the project.\n` +
+            `All local production records remain untouched.`;
+          updateSyncBadge('local', '⚠️ AUTH RESTRICTED', window.__lastFirebaseSyncError);
         } else {
-          window.__lastFirebaseSyncError = `${code}: ${msg}
-Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
+          window.__lastFirebaseSyncError = `${code}: ${msg}\nProject: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
           updateSyncBadge('local', `⚠️ ${code}`, window.__lastFirebaseSyncError);
         }
         console.warn('Firebase Auth/Firestore diagnostic:', window.__lastFirebaseSyncError);
-        if (!isReconnect) {
+        if (!isReconnect && code !== 'auth/admin-restricted-operation') {
           scheduleAutoReconnect(code);
         }
         return false;
@@ -2624,11 +2673,15 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
       const area = document.getElementById('firebaseConfigTextarea');
       const currentCfg = resolveFirebaseConfig();
       if (area) {
-        area.value = currentCfg ? JSON.stringify(currentCfg, null, 2) : '';
+        area.value = JSON.stringify(currentCfg, null, 2);
       }
 
-      if (firestoreConnected) {
-        updateSyncBadge('live', '🟢 LIVE FIRESTORE SYNC', `Project: ${EXPECTED_PROJECT_ID} • Shared Live Database • Origin: ${window.location.origin}`);
+      if (firestoreConnected && currentUser) {
+        updateSyncBadge(
+          'live',
+          '🟢 LIVE FIRESTORE SYNC',
+          `Project: ${EXPECTED_PROJECT_ID} • Anonymous UID: ${currentUser.uid} • Origin: ${window.location.origin}`
+        );
       }
       if (window.__lastFirebaseSyncError) {
         if (errTxt) errTxt.textContent = window.__lastFirebaseSyncError;
@@ -2669,34 +2722,35 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
         return;
       }
 
-      if (!parsed || !parsed.apiKey || !parsed.projectId) {
+      const normalized = normalizeFirebaseConfig(parsed);
+      if (!normalized.apiKey || !normalized.projectId) {
         if (errTxt) errTxt.textContent = 'Config must include both "apiKey" and "projectId".';
         errEl?.classList.add('show');
         return;
       }
 
-      if (parsed.projectId !== EXPECTED_PROJECT_ID) {
-        if (errTxt) errTxt.textContent = `Invalid projectId "${parsed.projectId}". Expected "${EXPECTED_PROJECT_ID}".`;
+      if (normalized.projectId !== EXPECTED_PROJECT_ID) {
+        if (errTxt) errTxt.textContent = `Invalid projectId "${normalized.projectId}". Expected "${EXPECTED_PROJECT_ID}".`;
         errEl?.classList.add('show');
         return;
       }
 
       const previousCfg = resolveFirebaseConfig();
-      const configChanged = !isSameFirebaseConfig(previousCfg, parsed);
+      const configChanged = !isSameFirebaseConfig(previousCfg, normalized);
 
       if (saveBtn) saveBtn.disabled = true;
       try {
-        localStorage.setItem(CLOUD_CONFIG_STORAGE_KEY, JSON.stringify(parsed));
+        localStorage.setItem(CLOUD_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
 
         const connected = await initSharedCloudSync({
           forceReinit: configChanged,
-          overrideConfig: parsed
+          overrideConfig: normalized
         });
 
         if (connected) {
           window.closeCloudSyncModal();
           if (typeof window.recordAuditEvent === 'function') {
-            window.recordAuditEvent('SYNC_CONNECTED', `Connected live Firestore sync (${parsed.projectId})`);
+            window.recordAuditEvent('SYNC_CONNECTED', `Connected live Firestore sync (${normalized.projectId})`);
           }
           if (typeof window.showToast === 'function') {
             window.showToast('🟢 Live Firestore Sync connected across all devices!');
@@ -2715,6 +2769,7 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
     window.resetToDefaultProjectConfig = async function () {
       if (isConnectingAuth) return;
       document.getElementById('cloudSyncError')?.classList.remove('show');
+      reconnectAttempt = 0;
       try {
         localStorage.setItem(CLOUD_CONFIG_STORAGE_KEY, JSON.stringify(HARDCODED_FIREBASE_CONFIG));
       } catch (e) {}
@@ -2723,7 +2778,7 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
         area.value = JSON.stringify(HARDCODED_FIREBASE_CONFIG, null, 2);
       }
       const connected = await initSharedCloudSync({
-        forceReinit: false,
+        forceReinit: true,
         overrideConfig: HARDCODED_FIREBASE_CONFIG
       });
       if (connected && typeof window.showToast === 'function') {
@@ -2749,7 +2804,7 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
     });
 
     window.addEventListener('offline', () => {
-      updateSyncBadge('local', '📡 OFFLINE', 'Internet disconnected. Changes cached locally and will sync to Firestore automatically when online.');
+      updateSyncBadge('local', '📡 OFFLINE', 'Internet disconnected. All 457+ records stay safe locally and sync when online.');
     });
   </script>
 
@@ -3204,565 +3259,575 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
       ["24 Nov 26", "2611373", "35/200", 5600, 1000, 50, 25, "GI.36X1001", "GI.65X1001", "PUR", "FAHAD", 35, 0],
       ["24 Nov 26", "261344", "35/200", 4400, 1000, 50, 9, "GI.21X1001", "GI.35X1001", "PUR", "FAHAD", 35, 0],
       ["27 Nov 26", "2611399", "35/200", 6000, 1000, 50, 75, "FOIL", "GI.28X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611414", "35/200", 4380, 1000, 50, 12, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611414", "35/200", 5380, 1000, 50, 10, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611414", "35/200", 4880, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611414", "35/200", 3380, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611408", "35/200", 6000, 1000, 50, 20, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611408", "35/200", 5000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611408", "35/200", 3000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611407", "35/200", 6000, 1000, 50, 20, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611407", "35/200", 5000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611407", "35/200", 3000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611406", "35/200", 6000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611406", "35/200", 5000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611406", "35/200", 3000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611417", "35/200", 5250, 1000, 50, 10, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611417", "35/200", 2500, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611417", "35/200", 1250, 1000, 50, 2, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611412", "35/200", 4350, 1000, 50, 23, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611413", "35/200", 4000, 1000, 50, 30, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611413", "35/200", 4500, 1000, 50, 10, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611413", "35/200", 5000, 1000, 50, 10, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611411", "35/200", 1650, 1000, 50, 30, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611334", "35/200", 2300, 1000, 50, 140, "GI.35X9002", "GI.35X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611334", "35/200", 2320, 1000, 50, 20, "GI.35X9002", "GI.35X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611410", "35/200", 4600, 1000, 50, 60, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["27 Nov 26", "2611410", "35/200", 4800, 1000, 50, 40, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611427", "35/200", 4000, 1000, 50, 30, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611428", "35/200", 5000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611428", "35/200", 4000, 1000, 50, 15, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611428", "35/200", 3000, 1000, 50, 10, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611424", "35/200", 4000, 1000, 50, 8, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611425", "35/200", 4800, 1000, 50, 20, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611425", "35/200", 3500, 1000, 50, 30, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611423", "35/200", 6000, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611423", "35/200", 5000, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611423", "35/200", 3000, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611403", "35/200", 2300, 1000, 50, 80, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611403", "35/200", 2320, 1000, 50, 100, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611432", "35/200", 6000, 1000, 50, 3, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611432", "35/200", 4000, 1000, 50, 4, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611432", "35/200", 2000, 1000, 50, 2, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611434", "35/200", 3000, 1000, 50, 10, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611434", "35/200", 5000, 1000, 50, 10, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611434", "35/200", 6000, 1000, 50, 5, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611433", "35/200", 6000, 1000, 50, 8, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611433", "35/200", 5000, 1000, 50, 8, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611433", "35/200", 4000, 1000, 50, 8, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611433", "35/200", 3000, 1000, 50, 8, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611420", "35/200", 4350, 1000, 50, 35, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611402", "35/200", 3600, 1000, 50, 21, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0],
-      ["28 Nov 26", "2611402", "35/200", 2000, 1000, 50, 3, "GI.20X1001", "GI.20X1001", "PUR", "FAHAD", 35, 0]
+      ["27 Nov 26", "2611414", "35/200", 4380, 1000, 50, 20, "FOIL", "GI.28X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611405", "35/200", 3150, 1000, 50, 10, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611405", "35/200", 3100, 1000, 50, 22, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611405", "35/200", 3070, 1000, 50, 12, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611405", "35/200", 3000, 1000, 50, 20, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611422", "35/200", 4800, 1000, 50, 10, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611422", "35/200", 3600, 1000, 50, 2, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611423", "35/200", 5650, 1000, 50, 18, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611406", "35/200", 1650, 1000, 50, 12, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611395", "35/200", 4100, 1000, 50, 4, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611408", "35/200", 5600, 1000, 50, 13, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611408", "35/200", 4500, 1000, 50, 2, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611409", "35/200", 3300, 1000, 50, 2, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611394", "35/200", 3650, 1000, 50, 8, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611412", "35/200", 4700, 1000, 50, 5, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611407", "35/200", 5550, 1000, 50, 9, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611396", "35/200", 5500, 1000, 50, 8, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611396", "35/200", 6500, 1000, 50, 7, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611415", "35/200", 7650, 1000, 50, 8, "GI.18X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["27 Nov 26", "2611410", "35/200", 8200, 1000, 50, 7, "GI.21X9002", "GI.21X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611421", "35/200", 5200, 1000, 50, 4, "GI.21X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611427", "35/200", 7530, 1000, 50, 13, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611428", "35/200", 5200, 1000, 50, 3, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611430", "35/200", 6500, 1000, 50, 9, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611430", "35/200", 2200, 1000, 50, 10, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611429", "35/200", 3300, 1000, 50, 4, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611433", "35/200", 6150, 1000, 50, 21, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 800, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 1550, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2150, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2850, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 3500, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 4200, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5450, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 6000, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5750, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 4350, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 3600, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2850, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2150, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 1350, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 1250, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2700, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 4200, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5600, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 7200, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 7900, 1000, 50, 20, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 6450, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5000, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 3600, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2200, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 700, 1000, 50, 2, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 900, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 1650, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2400, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 3150, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 3900, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 4650, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5450, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5650, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5800, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5100, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 4300, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 3550, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2800, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 2050, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 1250, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611403", "35/200", 5050, 1000, 50, 1, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611436", "35/200", 6800, 1000, 50, 3, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611436", "35/200", 4000, 1000, 50, 3, "GI.18X9002", "GI.18X9002", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611374", "35/200", 5500, 1000, 50, 7, "AL.36X9002", "AL.32X1001", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611374", "35/200", 7800, 1000, 50, 4, "AL.36X9002", "AL.32X1001", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611374", "35/200", 4600, 1000, 50, 1, "AL.36X9002", "AL.32X1001", "PUR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611374", "35/200", 5300, 1000, 50, 7, "AL.36X9002", "AL.32X1001", "PUR", "FAHAD", 35, 0]
     ];
 
-    // Exact 67-row PIR Excel Production Report in original top-to-bottom sequence
+    // Exact 10-row PIR Panel records (28 Nov 26 - SO 2611161)
     const RAW_PIR_RECORDS = [
-      ["2 Nov 26", "2610366", "35/200", 4500, 1000, 50, 15, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "35/200", 3350, 1000, 50, 5, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "35/200", 4120, 1000, 50, 13, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610459", "35/200", 5600, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610460", "35/200", 3200, 1000, 50, 20, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610452", "35/200", 3600, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610454", "35/200", 2900, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610455", "35/200", 5100, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610455", "35/200", 2500, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610456", "35/200", 3400, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610456", "35/200", 4100, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610456", "35/200", 5200, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610467", "35/200", 3000, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2611002", "35/200", 2600, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2611002", "35/200", 2500, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610427", "35/200", 5450, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610428", "35/200", 2200, 1000, 50, 21, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610428", "35/200", 2500, 1000, 50, 20, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610428", "35/200", 4100, 1000, 50, 21, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610435", "35/200", 2700, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610435", "35/200", 3000, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610435", "35/200", 2400, 1000, 50, 5, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610435", "35/200", 3400, 1000, 50, 11, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610435", "35/200", 4000, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610435", "35/200", 3500, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610422", "35/200", 2500, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610423", "35/200", 2500, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610423", "35/200", 3000, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610424", "35/200", 3150, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610424", "35/200", 4200, 1000, 50, 11, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610424", "35/200", 5200, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610424", "35/200", 2500, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610431", "35/200", 2500, 1000, 50, 16, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610431", "35/200", 3000, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610431", "35/200", 4000, 1000, 50, 13, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610432", "35/200", 2500, 1000, 50, 20, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610432", "35/200", 3000, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610432", "35/200", 3500, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610433", "35/200", 2400, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610433", "35/200", 3000, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610433", "35/200", 3500, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610434", "35/200", 2000, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610434", "35/200", 2500, 1000, 50, 16, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610434", "35/200", 3000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610421", "35/200", 3000, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610421", "35/200", 3650, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610420", "35/200", 2500, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610420", "35/200", 3000, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610419", "35/200", 2500, 1000, 50, 22, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610419", "35/200", 3000, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610419", "35/200", 4000, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610418", "35/200", 3000, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610418", "35/200", 3500, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610417", "35/200", 3500, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610417", "35/200", 4000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610417", "35/200", 5000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610416", "35/200", 3000, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610416", "35/200", 4000, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610415", "35/200", 3000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610415", "35/200", 4000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610415", "35/200", 5000, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610414", "35/200", 3000, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610414", "35/200", 4000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610414", "35/200", 5000, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PIR", "FAHAD", 35, 0],
-      ["16 Nov 26", "2611245", "35/200", 4200, 1000, 50, 5, "GI.21X9002", "GI.21X9002", "PIR", "FAHAD", 35, 0],
-      ["16 Nov 26", "2611245", "35/200", 2300, 1000, 50, 5, "GI.21X9002", "GI.21X9002", "PIR", "FAHAD", 35, 0],
-      ["16 Nov 26", "2611245", "35/200", 2500, 1000, 50, 5, "GI.21X9002", "GI.21X9002", "PIR", "FAHAD", 35, 0]
+      ["28 Nov 26", "2611161", "35/200", 10310, 1000, 50, 41, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 9835, 1000, 50, 41, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 5215, 1000, 50, 41, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 6025, 1000, 50, 8, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 5965, 1000, 50, 8, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 5905, 1000, 50, 8, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 5845, 1000, 50, 8, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 5785, 1000, 50, 10, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 10490, 1000, 50, 41, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0],
+      ["28 Nov 26", "2611161", "35/200", 10225, 1000, 50, 41, "AL.35X9002", "AL.63X1015", "PIR", "FAHAD", 35, 0]
     ];
 
-    // Exact 67-row TILE PANEL Excel Production Report in original top-to-bottom sequence
+    // Exact 182-row Tile Panel Excel Production Report in original top-to-bottom sequence
     const RAW_TILE_RECORDS = [
-      ["2 Nov 26", "2610466", "TILE", 4700, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3300, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2800, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4500, 1000, 50, 5, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 6500, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5300, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5800, 1000, 50, 11, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4300, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5500, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3000, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3150, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4500, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5200, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 6500, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2600, 1000, 50, 11, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2900, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3500, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4700, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 6200, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3200, 1000, 50, 14, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4200, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4400, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4800, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3600, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3000, 1000, 50, 5, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2500, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4000, 1000, 50, 11, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3500, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2900, 1000, 50, 5, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3500, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4600, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5400, 1000, 50, 12, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2900, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3400, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4200, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3100, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5100, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 6500, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3100, 1000, 50, 16, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5400, 1000, 50, 5, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5200, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3700, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2800, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3200, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 6000, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2400, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3500, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3100, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2600, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4100, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5300, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2600, 1000, 50, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3000, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5100, 1000, 50, 4, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 2800, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4200, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3000, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5200, 1000, 50, 6, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3600, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4100, 1000, 50, 10, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3300, 1000, 50, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5000, 1000, 50, 7, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5400, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4000, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 4200, 1000, 50, 8, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 3500, 1000, 50, 11, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610466", "TILE", 5200, 1000, 50, 3, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0]
+      ["Nov 16, 2026", "2611237", "TILE", 3900, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 3450, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 3400, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 2350, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 2150, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 1500, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 900, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "TILE", 700, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 4000, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 3650, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 2800, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 2100, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 1150, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 4950, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 4750, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 3400, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 1950, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 1000, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 4650, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 4450, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 3100, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610369", "TILE", 1700, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611167", "TILE", 6000, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611167", "TILE", 4000, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 3500, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 3200, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 2120, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 1050, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 2900, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 1900, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "TILE", 1000, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "L flashing", 3000, 400, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611237", "U flashing", 3000, 400, 50, 15, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611213", "TILE", 3300, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610349", "TILE", 2850, 1000, 50, 14, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610349", "TILE", 2350, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610349", "TILE", 2300, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610349", "TILE", 1300, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610349", "TILE", 1250, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611205", "TILE", 3350, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611205", "TILE", 2250, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611205", "TILE", 1200, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611205", "TILE", 2800, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611205", "TILE", 1750, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611205", "TILE", 1500, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611202", "Bend curve", 1100, 1000, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611009", "L flashing", 3000, 400, 50, 9, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611009", "L flashing", 3000, 240, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611009", "U flashing", 3000, 380, 50, 13, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611009", "U flashing", 3000, 350, 50, 13, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611172", "U flashing", 3000, 370, 50, 12, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611172", "U flashing", 3000, 190, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611183", "U flashing", 3000, 152, 50, 300, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611245", "flashing sheet", 6200, 1220, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611179", "ridge cap", 1000, 1000, 50, 25, "GI.35X9002", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611179", "L flashing", 3000, 258, 50, 10, "GI.65X9002", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611179", "L flashing", 3000, 400, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610053", "U flashing", 3000, 350, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610326", "U flashing", 3000, 520, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610382", "U flashing", 3000, 190, 50, 18, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610382", "U flashing", 3000, 370, 50, 9, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611024", "L flashing", 3000, 300, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610277", "U flashing", 3000, 370, 50, 9, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2610277", "U flashing", 3000, 190, 50, 14, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611172", "ridge cap", 400, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611148", "L flashing", 3000, 400, 50, 7, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611149", "L flashing", 3000, 200, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "261194", "U flashing", 3000, 370, 50, 3, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "261194", "U flashing", 3000, 190, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611072", "U flashing", 3000, 270, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611072", "U flashing", 3000, 190, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611118", "U flashing", 3000, 370, 50, 3, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611118", "U flashing", 3000, 190, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611118", "U flashing", 3000, 270, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611035", "U flashing", 3000, 370, 50, 12, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 16, 2026", "2611035", "U flashing", 3000, 190, 50, 18, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611196", "C flat", 4700, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611195", "C flat", 3200, 1000, 50, 20, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611259", "C flat", 2500, 1000, 50, 22, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611186", "C flat", 2900, 1000, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611186", "C flat", 3000, 1000, 50, 18, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611247", "C FLAT", 3200, 1000, 50, 20, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611247", "C FLAT", 3050, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611257", "C FLAT", 3100, 1000, 50, 18, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611265", "C FLAT", 2280, 1000, 50, 27, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611265", "C FLAT", 2000, 1000, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611204", "C FLAT", 2300, 1000, 50, 30, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611204", "C FLAT", 2200, 1000, 50, 30, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611311", "C FLAT", 2300, 1000, 50, 23, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 4250, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 3200, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 2070, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 900, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 3940, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 2870, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 1740, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 3950, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 2940, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 1970, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611304", "C FLAT", 1000, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611308", "C FLAT", 2500, 1000, 50, 69, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611308", "C FLAT", 2400, 1000, 50, 26, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611185", "C FLAT", 2450, 1000, 50, 70, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611185", "C FLAT", 2600, 1000, 50, 230, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611301", "C FLAT", 3700, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611227", "C FLAT", 2600, 1000, 50, 3, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611227", "C FLAT", 2680, 1000, 50, 3, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611203", "C FLAT", 2480, 1000, 50, 9, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611212", "C FLAT", 2400, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611212", "C FLAT", 2200, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611298", "C FLAT", 3000, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611298", "C FLAT", 2000, 1000, 50, 12, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611298", "C FLAT", 2400, 1000, 50, 3, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611297", "C FLAT", 2100, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611297", "C FLAT", 2050, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611263", "C FLAT", 3000, 1000, 50, 24, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611263", "C FLAT", 3500, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611266", "C FLAT", 3230, 1000, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611266", "C FLAT", 740, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611266", "C FLAT", 435, 1000, 50, 14, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611266", "C FLAT", 3470, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611282", "C FLAT", 2300, 1000, 50, 17, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611282", "C FLAT", 2000, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611282", "C FLAT", 3150, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611282", "C FLAT", 2500, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611282", "C FLAT", 3000, 1000, 50, 1, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611282", "C FLAT", 2400, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611280", "C FLAT", 3650, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611280", "C FLAT", 4300, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611280", "C FLAT", 3050, 1000, 50, 3, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611219", "C FLAT", 6000, 1000, 50, 90, "GI.20X9002", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611219", "C FLAT", 5000, 1000, 50, 45, "GI.20X9002", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611219", "C FLAT", 4000, 1000, 50, 45, "GI.20X9002", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611219", "C FLAT", 3000, 1000, 50, 45, "GI.20X9002", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611281", "C FLAT", 2940, 1000, 50, 12, "", "", "PUR-TILE", "", 0, 0],
+      ["Nov 19, 2026", "2611281", "C FLAT", 2720, 1000, 50, 30, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611284 -34", "L FLASHINBG", 3000, 300, 50, 20, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611284-36", "U FLASHING", 3000, 300, 50, 20, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611296", "RIDGE CAP", 400, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611292", "FLASHING", 2440, 1220, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611272", "L FLASHINBG", 3000, 300, 50, 50, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611263", "L FLASHINBG", 3000, 300, 50, 17, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 8990, 900, 50, 17, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 7990, 900, 50, 47, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 11990, 900, 50, 18, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 6610, 900, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 5990, 900, 50, 17, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 6580, 900, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 11940, 900, 50, 7, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 5430, 900, 50, 7, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 6090, 900, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 11890, 900, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611211", "Decking sheet", 3590, 900, 50, 27, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611335", "L FLASHINBG", 3000, 100, 50, 20, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611283", "RIDGE CAP", 400, 400, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611240", "RIDGE CAP", 400, 1000, 50, 14, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611325", "C FLAT", 2350, 1000, 50, 207, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611324", "C FLAT", 2550, 1000, 50, 32, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611336", "C FLAT", 2950, 1000, 50, 22, "", "", "PUR-TILE", "", 0, 0],
+      ["21-Nov-2026", "2611338", "C FLAT", 4000, 1000, 50, 60, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611362", "C FLAT", 900, 1000, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611370", "C FLAT", 6000, 1000, 50, 11, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611370", "C FLAT", 5000, 1000, 50, 11, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611345", "C FLAT", 2250, 1000, 50, 20, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611345", "C FLAT", 2150, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611230", "C FLAT", 2290, 1000, 50, 36, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611230", "C FLAT", 2500, 1000, 50, 27, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611230", "C FLAT", 2290, 1000, 50, 24, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611230", "C FLAT", 2500, 1000, 50, 27, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611316", "C FLAT", 3650, 1000, 50, 31, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611316", "C FLAT", 3950, 1000, 50, 11, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611335", "C FLAT", 2335, 1000, 50, 6, "", "", "PUR-TILE", "", 0, 0],
+      ["23 Nov 26", "2611335", "C FLAT", 2330, 1000, 50, 16, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611392", "C FLAT", 2500, 1000, 50, 18, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611392", "C FLAT", 2400, 1000, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611397", "C FLAT", 3200, 1000, 50, 10, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611397", "C FLAT", 3150, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611382", "C FLAT", 6000, 1000, 50, 14, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611391", "C FLAT", 4990, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611368", "C FLAT", 3000, 1000, 50, 94, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611379", "C FLAT", 2600, 1000, 50, 12, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611379", "C FLAT", 2300, 1000, 50, 28, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611379", "C FLAT", 2900, 1000, 50, 13, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611379", "C FLAT", 3050, 1000, 50, 12, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611380", "C FLAT", 2400, 1000, 50, 58, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "261399", "C FLAT", 3000, 1000, 50, 55, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611393", "C FLAT", 3200, 1000, 50, 50, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611393", "C FLAT", 3000, 1000, 50, 35, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611393", "C FLAT", 2800, 1000, 50, 60, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611393", "C FLAT", 2600, 1000, 50, 7, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611386", "C FLAT", 6000, 1000, 50, 8, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611343", "C FLAT", 12200, 1000, 50, 13, "", "", "PUR-TILE", "", 0, 0],
+      ["25 Nov 26", "2611343", "C FLAT", 3700, 1000, 50, 5, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611371", "C FLAT", 6500, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611410", "C FLAT", 7000, 1000, 50, 4, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611410", "C FLAT", 3000, 1000, 50, 9, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611410", "C FLAT", 5000, 1000, 50, 1, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611342", "C FLAT", 12500, 1000, 50, 2, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611342", "C FLAT", 10800, 1000, 50, 1, "", "", "PUR-TILE", "", 0, 0],
+      ["27 Nov 26", "2611342", "C FLAT", 9700, 1000, 50, 1, "", "", "PUR-TILE", "", 0, 0]
     ];
 
-    // Exact 86-row SINGLE SKIN SHEET Excel Production Report in original top-to-bottom sequence
+    // Exact 28-row Single Profile Sheet (Single Skin Sheet) Excel Production Report
     const RAW_SINGLE_RECORDS = [
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2800, 1000, 0.5, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4200, 1000, 0.5, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4000, 1000, 0.5, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3100, 1000, 0.5, 2, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 6000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3000, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4700, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5300, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2600, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3400, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4500, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3100, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 5200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 2800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3900, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 4800, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0],
-      ["2 Nov 26", "2610461", "SINGLE SKIN", 3200, 1000, 0.5, 1, "GI.20X9002", "GI.20X9002", "PUR", "FAHAD", 35, 0]
+      ["7-Nov-2026", "2610446", "35/200", 2000, 1000, 0, 360, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611015", "35/200", 6000, 1000, 0, 21, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611082", "35/200", 4000, 1000, 0, 30, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611088", "35/200", 5200, 1000, 0, 11, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611053", "35/200", 2150, 1000, 0, 17, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611053", "35/200", 1600, 1000, 0, 7, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611056", "35/200", 2000, 1000, 0, 300, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611056", "35/200", 4000, 1000, 0, 150, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611056", "35/200", 6000, 1000, 0, 300, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611064", "35/200", 4500, 1000, 0, 144, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611064", "35/200", 5000, 1000, 0, 32, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611064", "35/200", 3000, 1000, 0, 50, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611014", "35/200", 5000, 1000, 0, 12, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611014", "35/200", 4500, 1000, 0, 12, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611027", "35/200", 4500, 1000, 0, 12, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["7-Nov-2026", "2611017", "35/200", 4500, 1000, 0, 12, "GI.20X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["16-Nov-2026", "2611226", "35/200", 10200, 1000, 0, 26, "GI.45x9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["16-Nov-2026", "2611179", "35/200", 3265, 1000, 0, 50, "GI.35X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["16-Nov-2026", "2611179", "35/200", 4025, 1000, 0, 11, "GI.35X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["16-Nov-2026", "2611056", "35/200", 2000, 1000, 0, 300, "GL.21X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["16-Nov-2026", "2611056", "35/200", 4000, 1000, 0, 150, "GL.21X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["16-Nov-2026", "2611056", "35/200", 6000, 1000, 0, 300, "GL.21X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["21-Nov-2026", "2611272", "35/200", 12000, 1000, 0, 11, "GL.21X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["21-Nov-2026", "2611263", "35/200", 6000, 1000, 0, 30, "GL.21X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["21-Nov-2026", "2611231", "35/200", 6500, 1000, 0, 45, "GL.45X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["21-Nov-2026", "2611307", "35/200", 1650, 1000, 0, 181, "GL.45X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["21-Nov-2026", "2611269", "35/200", 2000, 1000, 0, 70, "GL.45X9002", "", "SINGLE", "FAHAD", 0, 0],
+      ["21-Nov-2026", "2611330", "35/200", 6000, 1000, 0, 14, "GL.28X9002", "", "SINGLE", "FAHAD", 0, 0]
     ];
 
-    // Excel-exact SQM formula: (L_mm * W_mm * QTY) / 1,000,000
-    function computeSqm(l, w, qty) {
-      const len = Number(l) || 0;
-      const wid = Number(w) || 0;
-      const q = Number(qty) || 0;
-      return (len * wid * q) / 1000000;
-    }
+    const FLAGGED_SOS = new Set(["2611004", "2611010", "2610464"]);
 
-    // Parse any date format into a canonical ISO key (YYYY-MM-DD) and clean display label ("2 Nov 26")
-    function parseDateInfo(rawDate) {
-      const str = String(rawDate || '').trim();
-      if (!str) {
-        return { iso: '0000-00-00', label: '', ts: 0 };
-      }
+    const INITIAL_ROWS = [
+      ...RAW_EXCEL_RECORDS.map((r, idx) => ({
+        id: idx + 1,
+        category: 'PUR',
+        date: r[0],
+        so: r[1],
+        flagged: FLAGGED_SOS.has(r[1]),
+        customer: '',
+        product: r[2],
+        L: r[3],
+        W: r[4],
+        ptt: r[5],
+        qty: r[6],
+        sheetBot: r[7],
+        sheetTop: r[8],
+        chem: r[9],
+        operator: r[10],
+        den: r[11],
+        rework: r[12],
+        qcStatus: 'PENDING',
+        qdp: '',
+        dqPpc: '',
+        checklist: ''
+      })),
+      ...RAW_PIR_RECORDS.map((r, idx) => ({
+        id: RAW_EXCEL_RECORDS.length + idx + 1,
+        category: 'PIR',
+        date: r[0],
+        so: r[1],
+        flagged: FLAGGED_SOS.has(r[1]),
+        customer: '',
+        product: r[2],
+        L: r[3],
+        W: r[4],
+        ptt: r[5],
+        qty: r[6],
+        sheetBot: r[7],
+        sheetTop: r[8],
+        chem: r[9],
+        operator: r[10],
+        den: r[11],
+        rework: r[12],
+        qcStatus: 'PENDING',
+        qdp: '',
+        dqPpc: '',
+        checklist: ''
+      })),
+      ...RAW_TILE_RECORDS.map((r, idx) => ({
+        id: RAW_EXCEL_RECORDS.length + RAW_PIR_RECORDS.length + idx + 1,
+        category: 'TILE',
+        date: r[0],
+        so: r[1],
+        flagged: FLAGGED_SOS.has(r[1]),
+        customer: '',
+        product: r[2],
+        L: r[3],
+        W: r[4],
+        ptt: r[5],
+        qty: r[6],
+        sheetBot: r[7],
+        sheetTop: r[8],
+        chem: r[9],
+        operator: r[10],
+        den: r[11],
+        rework: r[12],
+        qcStatus: 'PENDING',
+        qdp: '',
+        dqPpc: '',
+        checklist: ''
+      })),
+      ...RAW_SINGLE_RECORDS.map((r, idx) => ({
+        id: RAW_EXCEL_RECORDS.length + RAW_PIR_RECORDS.length + RAW_TILE_RECORDS.length + idx + 1,
+        category: 'SINGLE',
+        date: r[0],
+        so: r[1],
+        flagged: FLAGGED_SOS.has(r[1]),
+        customer: '',
+        product: r[2],
+        L: r[3],
+        W: r[4],
+        ptt: r[5],
+        qty: r[6],
+        sheetBot: r[7],
+        sheetTop: r[8],
+        chem: r[9],
+        operator: r[10],
+        den: r[11],
+        rework: r[12],
+        qcStatus: 'PENDING',
+        qdp: '',
+        dqPpc: '',
+        checklist: ''
+      }))
+    ];
 
-      // Match "2 Nov 26", "28 Nov 26", "Nov 1, 2026", "5-Nov-2026", "Nov 3 2026"
-      const m1 = str.match(/^(\d{1,2})[\s\-\/]+([A-Za-z]+)[\s,\-\/]+(\d{2,4})$/);
-      if (m1) {
-        const day = parseInt(m1[1], 10);
-        const monthIdx = MONTH_LOOKUP[m1[2].toLowerCase()];
-        let year = parseInt(m1[3], 10);
-        if (year < 100) year += 2000;
-        if (monthIdx !== undefined && day >= 1 && day <= 31) {
-          const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          const label = `${day} ${MONTH_NAMES_SHORT[monthIdx]} ${String(year).slice(-2)}`;
-          const ts = Date.UTC(year, monthIdx, day);
-          return { iso, label, ts };
-        }
-      }
-
-      const m2 = str.match(/^([A-Za-z]+)[\s\-\/]+(\d{1,2})[\s,\-\/]+(\d{2,4})$/);
-      if (m2) {
-        const monthIdx = MONTH_LOOKUP[m2[1].toLowerCase()];
-        const day = parseInt(m2[2], 10);
-        let year = parseInt(m2[3], 10);
-        if (year < 100) year += 2000;
-        if (monthIdx !== undefined && day >= 1 && day <= 31) {
-          const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          const label = `${day} ${MONTH_NAMES_SHORT[monthIdx]} ${String(year).slice(-2)}`;
-          const ts = Date.UTC(year, monthIdx, day);
-          return { iso, label, ts };
-        }
-      }
-
-      // Match YYYY-MM-DD
-      const m3 = str.match(/^(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})$/);
-      if (m3) {
-        const year = parseInt(m3[1], 10);
-        const monthIdx = parseInt(m3[2], 10) - 1;
-        const day = parseInt(m3[3], 10);
-        if (monthIdx >= 0 && monthIdx < 12 && day >= 1 && day <= 31) {
-          const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          const label = `${day} ${MONTH_NAMES_SHORT[monthIdx]} ${String(year).slice(-2)}`;
-          const ts = Date.UTC(year, monthIdx, day);
-          return { iso, label, ts };
-        }
-      }
-
-      const parsed = new Date(str);
-      if (!Number.isNaN(parsed.getTime())) {
-        const year = parsed.getUTCFullYear();
-        const monthIdx = parsed.getUTCMonth();
-        const day = parsed.getUTCDate();
-        const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        const label = `${day} ${MONTH_NAMES_SHORT[monthIdx]} ${String(year).slice(-2)}`;
-        const ts = Date.UTC(year, monthIdx, day);
-        return { iso, label, ts };
-      }
-
-      return { iso: str, label: str, ts: 0 };
-    }
-
-    function normalizeDateLabel(rawDate) {
-      const info = parseDateInfo(rawDate);
-      return info.label || String(rawDate || '').trim();
-    }
-
-    // Build initial dataset in exact order: 237 PUR + 67 PIR + 67 TILE + 86 SINGLE = 457 records
-    function buildInitialRecords() {
-      const combined = [];
-      let seq = 1;
-
-      const appendGroup = (arr, cat) => {
-        arr.forEach((r) => {
-          const dateLabel = normalizeDateLabel(r[0]);
-          const so = String(r[1] || '').trim();
-          const product = String(r[2] || '').trim();
-          const l = Number(r[3]) || 0;
-          const w = Number(r[4]) || 0;
-          const ptt = Number(r[5]) || 0;
-          const qty = Number(r[6]) || 0;
-          const sheetBottom = String(r[7] || '').trim();
-          const sheetTop = String(r[8] || '').trim();
-          const chem = String(r[9] || cat).trim();
-          const operator = String(r[10] || '').trim();
-          const den = Number(r[11]) || 0;
-          const rework = Number(r[12]) || 0;
-          const sqm = computeSqm(l, w, qty);
-
-          combined.push({
-            id: `EXCEL-${cat}-${seq++}`,
-            cat,
-            date: dateLabel,
-            so,
-            customer: '',
-            product,
-            l,
-            w,
-            ptt,
-            qty,
-            sqm,
-            sheetBottom,
-            sheetTop,
-            chem,
-            operator,
-            den,
-            rework,
-            qcStatus: 'PENDING',
-            flagged: false
-          });
-        });
-      };
-
-      appendGroup(RAW_EXCEL_RECORDS, 'PUR');
-      appendGroup(RAW_PIR_RECORDS, 'PIR');
-      appendGroup(RAW_TILE_RECORDS, 'TILE');
-      appendGroup(RAW_SINGLE_RECORDS, 'SINGLE');
-
-      return combined;
-    }
-
-    const DEFAULT_RECORDS = buildInitialRecords();
-
-    // Application State
-    let records = [];
+    let rows = [];
     let selectedCategory = 'ALL';
     let selectedDate = 'ALL';
     let flaggedOnly = false;
     let primaryGraphMode = 'GROUPED';
-    let primaryGraphExpanded = false;
-    let extraGraphExpanded = false;
+    let graph1Open = false;
+    let graph2Open = false;
+    let pendingDeleteRowId = null;
+    let editingRowId = null;
+    let pendingEditedPayload = null;
     let currentPage = 1;
     let pageSize = 100;
-    let editingRowId = null;
-    let pendingDeleteId = null;
-    let lastDeletedSnapshot = null;
-    let toastTimer = null;
+    let isSavingRow = false;
+    let isImportingExcel = false;
+    let auditLogs = [];
 
-    function normalizeRow(raw, idx) {
-      const validCats = ['PUR', 'PIR', 'TILE', 'SINGLE'];
-      const cat = validCats.includes(raw?.cat) ? raw.cat : 'PUR';
-      const dateLabel = normalizeDateLabel(raw?.date);
-      const l = Number(raw?.l) || 0;
-      const w = Number(raw?.w) || 0;
-      const ptt = Number(raw?.ptt) || 0;
-      const qty = Number(raw?.qty) || 0;
-      const sqm = computeSqm(l, w, qty);
-      const validQc = ['PENDING', 'ACCEPT', 'REJECT'];
-      const qcStatus = validQc.includes(raw?.qcStatus) ? raw.qcStatus : 'PENDING';
-      return {
-        id: raw?.id ? String(raw.id) : `ROW-${idx + 1}-${Date.now()}`,
-        cat,
-        date: dateLabel,
-        so: String(raw?.so || '').trim(),
-        customer: String(raw?.customer || '').trim(),
-        product: String(raw?.product || '').trim(),
-        l,
-        w,
-        ptt,
-        qty,
-        sqm,
-        sheetBottom: String(raw?.sheetBottom || '').trim(),
-        sheetTop: String(raw?.sheetTop || '').trim(),
-        chem: String(raw?.chem || cat).trim(),
-        operator: String(raw?.operator || '').trim(),
-        den: Number(raw?.den) || 0,
-        rework: Number(raw?.rework) || 0,
-        qcStatus,
-        flagged: Boolean(raw?.flagged)
-      };
+    function parseEmiDateParts(dateStr) {
+      const raw = String(dateStr || '').trim();
+      if (!raw) return null;
+
+      const isoMatch = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (isoMatch) {
+        const year = Number(isoMatch[1]);
+        const month = Number(isoMatch[2]) - 1;
+        const day = Number(isoMatch[3]);
+        if (month >= 0 && month <= 11 && day >= 1 && day <= 31) {
+          return { year, month, day };
+        }
+      }
+
+      const dmyNumMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+      if (dmyNumMatch) {
+        const day = Number(dmyNumMatch[1]);
+        const month = Number(dmyNumMatch[2]) - 1;
+        let year = Number(dmyNumMatch[3]);
+        if (year < 100) year += 2000;
+        if (month >= 0 && month <= 11 && day >= 1 && day <= 31) {
+          return { year, month, day };
+        }
+      }
+
+      const cleaned = raw.replace(/,/g, ' ').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+      const tokens = cleaned.split(' ');
+      if (tokens.length === 3) {
+        const t0Lower = tokens[0].toLowerCase();
+        const t1Lower = tokens[1].toLowerCase();
+        let day = NaN;
+        let month = NaN;
+        let year = Number(tokens[2]);
+        if (year < 100) year += 2000;
+
+        if (Object.prototype.hasOwnProperty.call(MONTH_LOOKUP, t0Lower)) {
+          month = MONTH_LOOKUP[t0Lower];
+          day = Number(tokens[1]);
+        } else if (Object.prototype.hasOwnProperty.call(MONTH_LOOKUP, t1Lower)) {
+          day = Number(tokens[0]);
+          month = MONTH_LOOKUP[t1Lower];
+        }
+
+        if (Number.isInteger(day) && day >= 1 && day <= 31 && Number.isInteger(month) && month >= 0 && month <= 11 && Number.isInteger(year) && year >= 2000) {
+          return { year, month, day };
+        }
+      }
+
+      const fallbackMs = Date.parse(raw);
+      if (Number.isFinite(fallbackMs)) {
+        const dt = new Date(fallbackMs);
+        return { year: dt.getFullYear(), month: dt.getMonth(), day: dt.getDate() };
+      }
+      return null;
     }
 
-    function loadRecords() {
+    function getCanonicalDateKey(dateStr) {
+      const parts = parseEmiDateParts(dateStr);
+      if (!parts) return String(dateStr || '').trim().toLowerCase();
+      const mm = String(parts.month + 1).padStart(2, '0');
+      const dd = String(parts.day).padStart(2, '0');
+      return `${parts.year}-${mm}-${dd}`;
+    }
+
+    function getCanonicalMonthKey(dateStr) {
+      const parts = parseEmiDateParts(dateStr);
+      if (!parts) return '';
+      const mm = String(parts.month + 1).padStart(2, '0');
+      return `${parts.year}-${mm}`;
+    }
+
+    function formatDisplayDateFromParts(parts) {
+      if (!parts) return '';
+      return `${parts.day} ${MONTH_NAMES_SHORT[parts.month]} ${String(parts.year).slice(-2)}`;
+    }
+
+    function parseEmiDateWeight(dateStr) {
+      const parts = parseEmiDateParts(dateStr);
+      if (!parts) return 0;
+      return Date.UTC(parts.year, parts.month, parts.day);
+    }
+
+    function escapeJsAttr(str) {
+      return String(str ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '\\x3c')
+        .replace(/>/g, '\\x3e')
+        .replace(/\r?\n/g, ' ');
+    }
+
+    function loadAuditLogs() {
       try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((r, i) => normalizeRow(r, i));
+        const raw = localStorage.getItem(AUDIT_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            auditLogs = parsed.slice(0, MAX_AUDIT_ENTRIES);
+            return;
           }
         }
-      } catch (e) {}
-      return DEFAULT_RECORDS.map((r, i) => normalizeRow(r, i));
-    }
-
-    function saveRecords(options = {}) {
-      const { skipCloudSync = false, reason = 'SAVE' } = options;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
       } catch (e) {
-        showToast('⚠️ Storage warning: Could not save to browser cache.');
+        console.warn('Audit log load warning:', e);
       }
-      if (!skipCloudSync && typeof window.scheduleCloudSyncPush === 'function') {
-        window.scheduleCloudSyncPush(reason);
-      }
+      auditLogs = [];
     }
 
-    window.getProductionRows = function () {
-      return records.map((r, i) => normalizeRow(r, i));
-    };
-
-    window.applyRemoteProductionRows = function (remoteRows, updatedByLabel = 'Colleague') {
-      if (!Array.isArray(remoteRows)) return;
-      records = remoteRows.map((r, i) => normalizeRow(r, i));
+    function recordAuditEvent(action, details) {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-      } catch (e) {}
-      syncDateFilterOptions();
-      renderAll();
-      showToast(`☁️ Live update synced from ${updatedByLabel} (${records.length} rows)`);
-    };
-
-    function recordAuditEvent(actionType, summary) {
-      try {
-        const raw = localStorage.getItem(AUDIT_STORAGE_KEY);
-        const list = raw ? JSON.parse(raw) : [];
         const entry = {
-          id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          time: new Date().toLocaleString(),
-          action: actionType,
-          summary
+          ts: new Date().toLocaleString(),
+          action: String(action || 'UPDATE'),
+          details: String(details || '')
         };
-        list.unshift(entry);
-        if (list.length > MAX_AUDIT_ENTRIES) list.length = MAX_AUDIT_ENTRIES;
-        localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(list));
-      } catch (e) {}
-    }
-
-    function getAuditEvents() {
-      try {
-        const raw = localStorage.getItem(AUDIT_STORAGE_KEY);
-        return raw ? JSON.parse(raw) : [];
+        auditLogs.unshift(entry);
+        if (auditLogs.length > MAX_AUDIT_ENTRIES) {
+          auditLogs = auditLogs.slice(0, MAX_AUDIT_ENTRIES);
+        }
+        localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(auditLogs));
       } catch (e) {
-        return [];
+        console.warn('Audit log write warning:', e);
       }
     }
+
+    window.recordAuditEvent = recordAuditEvent;
 
     function openAuditLogModal() {
-      const modal = document.getElementById('auditLogModal');
-      const listEl = document.getElementById('auditLogList');
-      const healthEl = document.getElementById('storageHealthBanner');
-      if (!modal || !listEl) return;
-
-      const totalSqm = records.reduce((s, r) => s + (Number(r.sqm) || 0), 0);
-      const totalQty = records.reduce((s, r) => s + (Number(r.qty) || 0), 0);
-      if (healthEl) {
-        healthEl.textContent = `Active Register: ${records.length} rows • ${formatSqm(totalSqm)} m² • ${formatInt(totalQty)} pcs • Auto-saved to browser & live cloud`;
-      }
-
-      const events = getAuditEvents();
-      if (!events.length) {
-        listEl.innerHTML = `<div style="color:#64748B; padding:12px; text-align:center;">No recorded actions yet. Additions, edits, QC changes, imports, exports, prints, and deletions will appear here.</div>`;
-      } else {
-        listEl.innerHTML = events.map(ev => `
-          <div style="padding:7px 8px; border-bottom:1px solid #E2E8F0; display:flex; justify-content:space-between; gap:10px;">
-            <div>
-              <span style="display:inline-block; padding:1px 6px; border-radius:4px; background:#FEF6EA; border:1px solid #E69F45; color:#78350F; font-size:10.5px; font-weight:800; margin-right:6px;">${escapeHtml(ev.action)}</span>
-              <span style="color:#1E293B; font-weight:600;">${escapeHtml(ev.summary)}</span>
-            </div>
-            <span style="color:#64748B; font-size:11px; white-space:nowrap;">${escapeHtml(ev.time)}</span>
-          </div>
-        `).join('');
-      }
-
-      modal.classList.add('open');
+      renderAuditLogModal();
+      document.getElementById('auditLogModal')?.classList.add('open');
     }
 
     function closeAuditLogModal() {
@@ -3770,11 +3835,43 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
     }
 
     function clearAuditLog() {
+      auditLogs = [];
       try {
         localStorage.removeItem(AUDIT_STORAGE_KEY);
-      } catch (e) {}
-      openAuditLogModal();
+      } catch (e) {
+        console.warn('Audit clear warning:', e);
+      }
+      recordAuditEvent('AUDIT_CLEARED', 'Audit history cleared by user');
+      renderAuditLogModal();
       showToast('Audit log cleared');
+    }
+
+    function renderAuditLogModal() {
+      const healthEl = document.getElementById('storageHealthBanner');
+      const listEl = document.getElementById('auditLogList');
+      if (healthEl) {
+        let usedKb = '0.0';
+        try {
+          const serialized = JSON.stringify(rows);
+          usedKb = (new Blob([serialized]).size / 1024).toFixed(1);
+        } catch (e) {}
+        const totalSqmAll = rows.reduce((sum, r) => sum + calcRowSqm(r), 0);
+        healthEl.textContent = `💾 Firestore + Local Storage • ${rows.length.toLocaleString()} Records • Cumulative SQM: ${totalSqmAll.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m² • Size: ${usedKb} KB`;
+      }
+      if (!listEl) return;
+      if (!auditLogs.length) {
+        listEl.innerHTML = `<div style="padding:14px; color:#64748B; text-align:center; font-weight:600;">No audit events recorded yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = auditLogs.map(item => `
+        <div style="padding:7px 9px; border-bottom:1px solid #E2E8F0; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div>
+            <span style="display:inline-block; padding:1px 6px; border-radius:4px; background:#E2E8F0; color:#0F172A; font-weight:800; font-size:10.5px;">${escapeHtml(item.action)}</span>
+            <span style="margin-left:6px; color:#1E293B; font-weight:600;">${escapeHtml(item.details)}</span>
+          </div>
+          <span style="color:#64748B; font-size:11px;">${escapeHtml(item.ts)}</span>
+        </div>
+      `).join('');
     }
 
     function openRestoreDefaultModal() {
@@ -3786,86 +3883,171 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
     }
 
     function executeRestoreDefaultBaseline() {
-      records = DEFAULT_RECORDS.map((r, i) => normalizeRow(r, i));
-      selectedCategory = 'ALL';
+      rows = INITIAL_ROWS.map(normalizeRow);
       selectedDate = 'ALL';
+      selectedCategory = 'ALL';
       flaggedOnly = false;
       currentPage = 1;
-      saveRecords({ reason: 'RESTORE_BASELINE' });
-      recordAuditEvent('RESTORE_BASELINE', `Restored original ${records.length}-row EMI Excel baseline`);
+      const savedOk = saveData('BASELINE_RESTORED');
+      syncDateFilterOptions();
+      selectCategory('ALL');
       closeRestoreDefaultModal();
       closeAuditLogModal();
-      syncDateFilterOptions();
-      renderAll();
-      showToast(`↺ Restored original ${records.length}-row Excel baseline`);
+      recordAuditEvent('BASELINE_RESTORED', `Restored ${rows.length} factory Excel rows`);
+      showToast(savedOk ? `↺ Restored ${rows.length} factory records` : '⚠️ Restored in memory (storage quota full)');
     }
 
-    function exportBackupJson() {
-      const payload = {
-        app: 'EMI-IMS-FAB-F02-01',
-        exportedAt: new Date().toISOString(),
-        recordCount: records.length,
-        records
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const stamp = new Date().toISOString().slice(0, 10);
-      a.href = url;
-      a.download = `EMI_IMS-FAB-F02-01_Backup_${stamp}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      recordAuditEvent('BACKUP_JSON', `Exported JSON backup (${records.length} rows)`);
-      showToast(`💾 Backup file downloaded (${records.length} rows)`);
-    }
-
-    function importBackupJson(event) {
-      const file = event?.target?.files?.[0];
-      if (!file) return;
-      if (file.size > MAX_JSON_BYTES) {
-        showToast('⚠️ Backup file is too large (max 15 MB)');
-        event.target.value = '';
-        return;
+    function updateHeaderRecordBadge() {
+      const badge = document.querySelector('.brand-badge');
+      if (badge) {
+        badge.textContent = `SQM & QC TRACKER • ${rows.length.toLocaleString()} RECORDS`;
       }
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const parsed = JSON.parse(String(e.target?.result || ''));
-          const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.records) ? parsed.records : null);
-          if (!rawList || rawList.length === 0) {
-            showToast('⚠️ Invalid backup file: No production records found');
+    }
+
+    function sanitizeNonNeg(val, fallback = 0) {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? n : fallback;
+    }
+
+    // Strict SQM Formula: (Length_mm / 1000) * (Width_mm / 1000) * Quantity
+    function calcRowSqm(r) {
+      const L = sanitizeNonNeg(r.L, 0);
+      const W = sanitizeNonNeg(r.W, 0);
+      const qty = sanitizeNonNeg(r.qty, 0);
+      if (L <= 0 || W <= 0 || qty <= 0) return 0;
+      return Number(((L / 1000) * (W / 1000) * qty).toFixed(3));
+    }
+
+    function normalizeRow(r, idx) {
+      const cat = CATEGORY_META[r.category] ? r.category : 'PUR';
+      const parsedDate = parseEmiDateParts(r.date);
+      const displayDate = parsedDate ? String(r.date || '').trim() : String(r.date || 'Nov 1, 2026').trim();
+      return {
+        id: r.id || idx + 1,
+        category: cat,
+        date: displayDate,
+        so: String(r.so || '').trim(),
+        flagged: Boolean(r.flagged),
+        customer: String(r.customer || '').trim(),
+        product: String(r.product || '35/200').trim(),
+        L: sanitizeNonNeg(r.L, 0),
+        W: sanitizeNonNeg(r.W, 1000),
+        ptt: sanitizeNonNeg(r.ptt, 50),
+        qty: sanitizeNonNeg(r.qty, 0),
+        sheetBot: String(r.sheetBot || '').trim(),
+        sheetTop: String(r.sheetTop || '').trim(),
+        chem: String(r.chem || cat).trim(),
+        operator: String(r.operator || 'FAHAD').trim(),
+        den: sanitizeNonNeg(r.den, 35),
+        rework: sanitizeNonNeg(r.rework, 0),
+        qcStatus: ['PENDING', 'ACCEPT', 'REJECT'].includes(r.qcStatus) ? r.qcStatus : 'PENDING',
+        qdp: String(r.qdp || '').trim(),
+        dqPpc: String(r.dqPpc || '').trim(),
+        checklist: String(r.checklist || '').trim()
+      };
+    }
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const pirLengths = new Set([10310, 9835, 5215, 6025, 5965, 5905, 5845, 5785, 10490, 10225]);
+            const seenIds = new Set();
+            let migrated = false;
+            rows = parsed.map((item, idx) => {
+              const norm = normalizeRow(item, idx);
+              while (seenIds.has(norm.id)) {
+                norm.id = Number(norm.id) + 1 + idx;
+              }
+              seenIds.add(norm.id);
+              if (
+                norm.date === '28 Nov 26' &&
+                norm.sheetBot === 'AL.35X9002' &&
+                norm.sheetTop === 'AL.63X1015' &&
+                pirLengths.has(norm.L) &&
+                (norm.category === 'PUR' || norm.so === '2611374')
+              ) {
+                migrated = true;
+                return { ...norm, category: 'PIR', so: '2611161', chem: 'PIR' };
+              }
+              return norm;
+            });
+            if (migrated) saveData('MIGRATED');
             return;
           }
-          records = rawList.map((r, i) => normalizeRow(r, i));
-          currentPage = 1;
-          saveRecords({ reason: 'IMPORT_JSON' });
-          recordAuditEvent('IMPORT_JSON', `Loaded ${records.length} rows from backup file "${file.name}"`);
-          syncDateFilterOptions();
-          renderAll();
-          showToast(`📂 Loaded ${records.length} rows from ${file.name}`);
-        } catch (err) {
-          showToast('⚠️ Could not read JSON backup file');
-        } finally {
-          event.target.value = '';
         }
-      };
-      reader.readAsText(file);
+      } catch (e) {
+        console.warn('Storage read fallback:', e);
+      }
+      rows = INITIAL_ROWS.map(normalizeRow);
+      saveData('INITIAL_LOAD');
     }
 
-    function formatSqm(val) {
-      return Number(val || 0).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-      });
+    function saveData(reason = 'DATA_SAVED') {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+        if (typeof window.scheduleCloudSyncPush === 'function') {
+          window.scheduleCloudSyncPush(reason);
+        }
+        return true;
+      } catch (e) {
+        console.warn('Storage write warning:', e);
+        return false;
+      }
     }
 
-    function formatInt(val) {
-      return Number(val || 0).toLocaleString('en-US', {
-        maximumFractionDigits: 0
+    window.getProductionRows = function () {
+      return rows;
+    };
+
+    window.normalizeRow = normalizeRow;
+
+    window.applyRemoteProductionRows = function (remoteRecords, updatedBy = 'Team Member') {
+      const seenIds = new Set();
+      rows = remoteRecords.map((item, idx) => {
+        const norm = normalizeRow(item, idx);
+        while (seenIds.has(norm.id)) {
+          norm.id = Number(norm.id) + 1 + idx;
+        }
+        seenIds.add(norm.id);
+        return norm;
       });
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+      } catch (e) {
+        console.warn('Local cache sync warning:', e);
+      }
+      syncDateFilterOptions();
+      renderAll();
+      showToast(`🔄 Live update from ${updatedBy} (${rows.length} rows)`);
+    };
+
+    function showToast(message, undoAction = null) {
+      const el = document.getElementById('toastMsg');
+      if (!el) return;
+      el.textContent = String(message || '');
+
+      if (typeof undoAction === 'function') {
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'toast-undo-btn';
+        undoBtn.textContent = 'Undo';
+        undoBtn.onclick = () => {
+          el.classList.remove('show');
+          clearTimeout(el._timer);
+          undoAction();
+        };
+        el.appendChild(undoBtn);
+      }
+
+      el.classList.add('show');
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.remove('show'), undoAction ? 4800 : 2600);
     }
+
+    window.showToast = showToast;
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -3875,20 +4057,1797 @@ Project: ${firebaseConfig.projectId} | Origin: ${originInfo}`;
         .replace(/"/g, '&quot;');
     }
 
-    function getUniqueSortedDates() {
+    function getUniqueDateEntries() {
       const map = new Map();
-      records.forEach((r) => {
-        const info = parseDateInfo(r.date);
-        const key = info.label || String(r.date || '').trim();
-        if (!key) return;
+      rows.forEach((r, idx) => {
+        if (!r.date) return;
+        const key = getCanonicalDateKey(r.date);
+        const weight = parseEmiDateWeight(r.date);
+        const parts = parseEmiDateParts(r.date);
         if (!map.has(key)) {
-          map.set(key, { label: key, iso: info.iso, ts: info.ts });
+          map.set(key, {
+            key,
+            label: parts ? formatDisplayDateFromParts(parts) : r.date,
+            rawSample: r.date,
+            weight,
+            order: idx,
+            count: 1
+          });
+        } else {
+          map.get(key).count += 1;
         }
       });
+
       return Array.from(map.values()).sort((a, b) => {
-        if (a.ts && b.ts && a.ts !== b.ts) return a.ts - b.ts;
-        return a.label.localeCompare(b.label);
+        if (a.weight && b.weight && a.weight !== b.weight) return a.weight - b.weight;
+        return a.order - b.order;
       });
     }
 
+    function getUniqueDatesInOrder() {
+      return getUniqueDateEntries().map(entry => entry.label);
+    }
+
     function syncDateFilterOptions() {
+      const sel = document.getElementById('dateFilterSelect');
+      const nativePicker = document.getElementById('nativeDatePicker');
+      if (!sel) return;
+      const entries = getUniqueDateEntries();
+      const current = selectedDate;
+
+      sel.innerHTML = `<option value="ALL">All Dates (${entries.length} Days)</option>` +
+        entries.map(e => `<option value="${escapeHtml(e.key)}">${escapeHtml(e.label)} (${e.count})</option>`).join('');
+
+      if (current !== 'ALL' && entries.some(e => e.key === current)) {
+        sel.value = current;
+        if (nativePicker && /^\d{4}-\d{2}-\d{2}$/.test(current)) {
+          nativePicker.value = current;
+        }
+      } else {
+        selectedDate = 'ALL';
+        sel.value = 'ALL';
+        if (nativePicker) nativePicker.value = '';
+      }
+    }
+
+    function onDateFilterChange() {
+      const sel = document.getElementById('dateFilterSelect');
+      const nativePicker = document.getElementById('nativeDatePicker');
+      selectedDate = sel ? sel.value : 'ALL';
+      if (nativePicker) {
+        nativePicker.value = (selectedDate !== 'ALL' && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) ? selectedDate : '';
+      }
+      currentPage = 1;
+      renderAll();
+    }
+
+    function onNativeDatePicked(isoVal) {
+      if (!isoVal) {
+        setQuickDate('ALL');
+        return;
+      }
+      const key = getCanonicalDateKey(isoVal);
+      selectedDate = key;
+      const sel = document.getElementById('dateFilterSelect');
+      if (sel) {
+        if (!Array.from(sel.options).some(opt => opt.value === key)) {
+          const parts = parseEmiDateParts(key);
+          const opt = document.createElement('option');
+          opt.value = key;
+          opt.textContent = `${formatDisplayDateFromParts(parts)} (0)`;
+          sel.appendChild(opt);
+        }
+        sel.value = key;
+      }
+      currentPage = 1;
+      renderAll();
+    }
+
+    function setQuickDate(mode) {
+      const entries = getUniqueDateEntries();
+      const nativePicker = document.getElementById('nativeDatePicker');
+      if (mode === 'ALL' || entries.length === 0) {
+        selectedDate = 'ALL';
+        if (nativePicker) nativePicker.value = '';
+      } else if (mode === 'LATEST') {
+        const latest = entries[entries.length - 1];
+        selectedDate = latest.key;
+        if (nativePicker && /^\d{4}-\d{2}-\d{2}$/.test(latest.key)) {
+          nativePicker.value = latest.key;
+        }
+      }
+      const sel = document.getElementById('dateFilterSelect');
+      if (sel) sel.value = selectedDate;
+      currentPage = 1;
+      renderAll();
+    }
+
+    function selectCategory(cat) {
+      selectedCategory = cat;
+      currentPage = 1;
+      document.querySelectorAll('.cat-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.cat === cat);
+      });
+      const titleEl = document.getElementById('isoReportTitle');
+      if (titleEl) {
+        if (cat === 'ALL') {
+          titleEl.textContent = 'DAILY PANEL PRODUCTION AND INSPECTION REPORT - ALL CATEGORIES 2026';
+        } else {
+          titleEl.textContent = `DAILY PANEL PRODUCTION AND INSPECTION REPORT - ${CATEGORY_META[cat].reportTitle}`;
+        }
+      }
+      renderAll();
+    }
+
+    function toggleFlaggedOnly() {
+      flaggedOnly = !flaggedOnly;
+      currentPage = 1;
+      const btn = document.getElementById('flaggedFilterBtn');
+      if (btn) {
+        btn.style.background = flaggedOnly ? '#FCE7F3' : '#FFFFFF';
+        btn.style.borderColor = flaggedOnly ? '#DB2777' : '#CBD5E1';
+        btn.style.color = flaggedOnly ? '#9D174D' : '#1E293B';
+      }
+      renderAll();
+    }
+
+    function changePageSize() {
+      const val = document.getElementById('pageSizeSelect')?.value || '100';
+      pageSize = val === 'ALL' ? 'ALL' : Number(val);
+      currentPage = 1;
+      renderTable();
+    }
+
+    function goToPage(page) {
+      currentPage = page;
+      renderTable();
+    }
+
+    function handleSearchInput() {
+      currentPage = 1;
+      const input = document.getElementById('searchInput');
+      const clearBtn = document.getElementById('clearSearchBtn');
+      const hasText = Boolean(input && input.value.trim().length > 0);
+      if (clearBtn) {
+        clearBtn.classList.toggle('visible', hasText);
+      }
+      renderAll();
+    }
+
+    function clearSearchInput() {
+      const input = document.getElementById('searchInput');
+      const clearBtn = document.getElementById('clearSearchBtn');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      if (clearBtn) {
+        clearBtn.classList.remove('visible');
+      }
+      currentPage = 1;
+      renderAll();
+      showToast('Search cleared');
+    }
+
+    function clearAllFilters() {
+      const input = document.getElementById('searchInput');
+      const clearBtn = document.getElementById('clearSearchBtn');
+      if (input) input.value = '';
+      if (clearBtn) clearBtn.classList.remove('visible');
+
+      selectedDate = 'ALL';
+      const dateSel = document.getElementById('dateFilterSelect');
+      const nativePicker = document.getElementById('nativeDatePicker');
+      if (dateSel) dateSel.value = 'ALL';
+      if (nativePicker) nativePicker.value = '';
+
+      selectedCategory = 'ALL';
+      document.querySelectorAll('.cat-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.cat === 'ALL');
+      });
+      const titleEl = document.getElementById('isoReportTitle');
+      if (titleEl) {
+        titleEl.textContent = 'DAILY PANEL PRODUCTION AND INSPECTION REPORT - ALL CATEGORIES 2026';
+      }
+
+      flaggedOnly = false;
+      const flagBtn = document.getElementById('flaggedFilterBtn');
+      if (flagBtn) {
+        flagBtn.style.background = '#FFFFFF';
+        flagBtn.style.borderColor = '#CBD5E1';
+        flagBtn.style.color = '#1E293B';
+      }
+
+      const qcSel = document.getElementById('qcFilterSelect');
+      if (qcSel) qcSel.value = 'ALL';
+
+      currentPage = 1;
+      renderAll();
+      showToast('All search & date filters removed');
+    }
+
+    function updateSearchFilterStatus(filteredRows) {
+      const q = (document.getElementById('searchInput')?.value || '').trim();
+      const qcFilter = document.getElementById('qcFilterSelect')?.value || 'ALL';
+      const hasAnyFilter = Boolean(q || selectedDate !== 'ALL' || selectedCategory !== 'ALL' || flaggedOnly || qcFilter !== 'ALL');
+
+      const resetAllBtn = document.getElementById('resetAllFiltersBtn');
+      if (resetAllBtn) {
+        resetAllBtn.style.display = hasAnyFilter ? 'inline-flex' : 'none';
+      }
+
+      const pill = document.getElementById('searchResultPill');
+      const summary = document.getElementById('searchResultSummary');
+      if (!pill || !summary) return;
+
+      if (q) {
+        const totalSqm = filteredRows.reduce((acc, r) => acc + calcRowSqm(r), 0);
+        const totalQty = filteredRows.reduce((acc, r) => acc + r.qty, 0);
+        const uniqueDateKeys = [...new Set(filteredRows.map(r => getCanonicalDateKey(r.date)))];
+        const dateHint = uniqueDateKeys.length === 1
+          ? `Date: ${filteredRows[0].date}`
+          : uniqueDateKeys.length > 1
+            ? `${uniqueDateKeys.length} Dates`
+            : 'No match';
+        summary.textContent = `Found ${filteredRows.length} rows • ${totalSqm.toFixed(2)} m² • ${totalQty} pcs • ${dateHint}`;
+        pill.classList.add('show');
+      } else {
+        pill.classList.remove('show');
+      }
+    }
+
+    function getDateFilteredRows() {
+      if (selectedDate === 'ALL') return rows;
+      return rows.filter(r => getCanonicalDateKey(r.date) === selectedDate);
+    }
+
+    function getTableFilteredRows() {
+      const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+      const qcFilter = document.getElementById('qcFilterSelect')?.value || 'ALL';
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      return getDateFilteredRows().filter(r => {
+        if (selectedCategory !== 'ALL' && r.category !== selectedCategory) return false;
+        if (flaggedOnly && !r.flagged) return false;
+        if (qcFilter !== 'ALL' && r.qcStatus !== qcFilter) return false;
+        if (tokens.length > 0) {
+          const parts = parseEmiDateParts(r.date);
+          const normDate = parts ? formatDisplayDateFromParts(parts) : '';
+          const hay = `${r.date} ${normDate} ${r.so} ${r.customer} ${r.product} ${r.L} ${r.sheetBot} ${r.sheetTop} ${r.chem} ${r.operator}`.toLowerCase();
+          if (!tokens.every(tok => hay.includes(tok))) return false;
+        }
+        return true;
+      });
+    }
+
+    function getSelectedDateDisplayLabel() {
+      if (selectedDate === 'ALL') return 'All Dates';
+      const parts = parseEmiDateParts(selectedDate);
+      return parts ? formatDisplayDateFromParts(parts) : selectedDate;
+    }
+
+    function renderSummaryAndCards() {
+      const dateRows = getDateFilteredRows();
+      const stats = {
+        PUR: { sqm: 0, qty: 0, count: 0 },
+        PIR: { sqm: 0, qty: 0, count: 0 },
+        TILE: { sqm: 0, qty: 0, count: 0 },
+        SINGLE: { sqm: 0, qty: 0, count: 0 }
+      };
+      let totalSqm = 0;
+      let totalQty = 0;
+      let acceptedCount = 0;
+
+      dateRows.forEach(r => {
+        const s = calcRowSqm(r);
+        if (stats[r.category]) {
+          stats[r.category].sqm += s;
+          stats[r.category].qty += r.qty;
+          stats[r.category].count += 1;
+        }
+        totalSqm += s;
+        totalQty += r.qty;
+        if (r.qcStatus === 'ACCEPT') acceptedCount += 1;
+      });
+
+      const targetMonthKey = selectedDate !== 'ALL'
+        ? getCanonicalMonthKey(selectedDate)
+        : (getUniqueDateEntries().slice(-1)[0]?.key.slice(0, 7) || '');
+      let monthSqm = 0;
+      rows.forEach(r => {
+        if (!targetMonthKey || getCanonicalMonthKey(r.date) === targetMonthKey) {
+          monthSqm += calcRowSqm(r);
+        }
+      });
+
+      const gSqmLabel = document.getElementById('grandTotalSqmLabel');
+      const gSqm = document.getElementById('grandTotalSqm');
+      const gMonthLabel = document.getElementById('grandMonthSqmLabel');
+      const gMonth = document.getElementById('grandMonthSqm');
+      const gQty = document.getElementById('grandTotalQty');
+      const gQc = document.getElementById('grandQcAccepted');
+
+      if (gSqmLabel) {
+        gSqmLabel.textContent = selectedDate === 'ALL' ? 'Cumulative All-Dates SQM' : `${getSelectedDateDisplayLabel()} SQM`;
+      }
+      if (gSqm) gSqm.textContent = `${totalSqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
+
+      if (gMonthLabel) {
+        if (targetMonthKey && /^\d{4}-\d{2}$/.test(targetMonthKey)) {
+          const [yy, mm] = targetMonthKey.split('-');
+          const mLabel = `${MONTH_NAMES_SHORT[Number(mm) - 1]} ${yy}`;
+          gMonthLabel.textContent = `${mLabel} Month SQM`;
+        } else {
+          gMonthLabel.textContent = 'Month Total SQM';
+        }
+      }
+      if (gMonth) gMonth.textContent = `${monthSqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
+      if (gQty) gQty.textContent = `${totalQty.toLocaleString()} pcs`;
+      if (gQc) gQc.textContent = `${acceptedCount} / ${dateRows.length}`;
+
+      const mapIds = [
+        { key: 'PUR', sqmId: 'purSqmVal', qtyId: 'purQtyVal', shareId: 'purShare', unit: 'panels' },
+        { key: 'PIR', sqmId: 'pirSqmVal', qtyId: 'pirQtyVal', shareId: 'pirShare', unit: 'panels' },
+        { key: 'TILE', sqmId: 'tileSqmVal', qtyId: 'tileQtyVal', shareId: 'tileShare', unit: 'panels' },
+        { key: 'SINGLE', sqmId: 'singleSqmVal', qtyId: 'singleQtyVal', shareId: 'singleShare', unit: 'sheets' }
+      ];
+
+      mapIds.forEach(item => {
+        const st = stats[item.key];
+        const pct = totalSqm > 0 ? Math.round((st.sqm / totalSqm) * 100) : 0;
+        const sEl = document.getElementById(item.sqmId);
+        const qEl = document.getElementById(item.qtyId);
+        const pEl = document.getElementById(item.shareId);
+        if (sEl) sEl.textContent = `${st.sqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
+        if (qEl) qEl.textContent = `${st.qty.toLocaleString()} ${item.unit} • ${st.count} rows`;
+        if (pEl) pEl.textContent = `${pct}%`;
+      });
+    }
+
+    function toggleQuickEntry() {
+      const drawer = document.getElementById('quickEntryDrawer');
+      if (!drawer) return;
+      drawer.classList.toggle('open');
+      if (drawer.classList.contains('open')) {
+        clearEntryValidation();
+        const entries = getUniqueDateEntries();
+        if (selectedDate !== 'ALL') {
+          document.getElementById('inDate').value = getSelectedDateDisplayLabel();
+        } else if (entries.length > 0) {
+          document.getElementById('inDate').value = entries[entries.length - 1].label;
+        }
+        calcQuickAddSqm();
+      }
+    }
+
+    function applyCategorySmartDefaults() {
+      const cat = document.getElementById('inCat')?.value || 'PUR';
+      const chemEl = document.getElementById('inChem');
+      const pttEl = document.getElementById('inPtt');
+      const prodEl = document.getElementById('inProduct');
+      if (cat === 'PUR') {
+        if (chemEl) chemEl.value = 'PUR';
+        if (pttEl && Number(pttEl.value) === 0) pttEl.value = 50;
+      } else if (cat === 'PIR') {
+        if (chemEl) chemEl.value = 'PIR';
+        if (pttEl && Number(pttEl.value) === 0) pttEl.value = 50;
+      } else if (cat === 'TILE') {
+        if (chemEl) chemEl.value = 'PIR-TILE';
+        if (prodEl) prodEl.value = 'TILE-1000';
+        if (pttEl && Number(pttEl.value) === 0) pttEl.value = 50;
+      } else if (cat === 'SINGLE') {
+        if (chemEl) chemEl.value = 'SINGLE';
+        if (pttEl) pttEl.value = 0;
+      }
+    }
+
+    function calcQuickAddSqm() {
+      const L = sanitizeNonNeg(document.getElementById('inL')?.value, 0);
+      const W = sanitizeNonNeg(document.getElementById('inW')?.value, 0);
+      const qty = sanitizeNonNeg(document.getElementById('inQty')?.value, 0);
+      const sqm = (L / 1000) * (W / 1000) * qty;
+      const out = document.getElementById('inSqmPreview');
+      if (out) out.value = sqm.toFixed(2);
+    }
+
+    function clearEntryValidation() {
+      document.getElementById('entryValidationBanner')?.classList.remove('show');
+      document.querySelectorAll('#quickEntryDrawer .input-error').forEach(el => el.classList.remove('input-error'));
+    }
+
+    function saveNewProductionRow() {
+      if (isSavingRow) return;
+      isSavingRow = true;
+      try {
+        clearEntryValidation();
+        const dateEl = document.getElementById('inDate');
+        const soEl = document.getElementById('inSo');
+        const prodEl = document.getElementById('inProduct');
+        const lEl = document.getElementById('inL');
+        const wEl = document.getElementById('inW');
+        const pttEl = document.getElementById('inPtt');
+        const qtyEl = document.getElementById('inQty');
+        const botEl = document.getElementById('inSheetBot');
+        const topEl = document.getElementById('inSheetTop');
+        const chemEl = document.getElementById('inChem');
+        const opEl = document.getElementById('inOperator');
+        const denEl = document.getElementById('inDen');
+        const rewEl = document.getElementById('inRework');
+
+        const errors = [];
+        const markErr = (el, msg) => {
+          if (el) el.classList.add('input-error');
+          errors.push(msg);
+        };
+
+        const dateVal = (dateEl?.value || '').trim();
+        const soVal = (soEl?.value || '').trim();
+        const prodVal = (prodEl?.value || '').trim();
+        const sheetBotVal = (botEl?.value || '').trim();
+        const sheetTopVal = (topEl?.value || '').trim();
+        const chemVal = (chemEl?.value || '').trim();
+        const opVal = (opEl?.value || '').trim();
+
+        const lNum = Number(lEl?.value);
+        const wNum = Number(wEl?.value);
+        const pttNum = Number(pttEl?.value);
+        const qtyNum = Number(qtyEl?.value);
+        const denNum = Number(denEl?.value);
+        const rewNum = Number(rewEl?.value);
+
+        if (!dateVal) markErr(dateEl, 'Production Date is required');
+        if (!soVal || soVal.length < 2) markErr(soEl, 'Sales / Work Order is required');
+        if (!prodVal) markErr(prodEl, 'Product Profile is required');
+        if (!Number.isFinite(lNum) || lNum < 100 || lNum > 30000) markErr(lEl, 'Length L must be between 100 and 30,000 mm');
+        if (!Number.isFinite(wNum) || wNum < 100 || wNum > 5000) markErr(wEl, 'Width W must be between 100 and 5,000 mm');
+        if (!Number.isFinite(pttNum) || pttNum < 0 || pttNum > 500) markErr(pttEl, 'Thickness P T T must be 0 or greater');
+        if (!Number.isFinite(qtyNum) || qtyNum <= 0 || !Number.isInteger(qtyNum)) markErr(qtyEl, 'QTY must be a whole number greater than 0');
+        if (!sheetBotVal) markErr(botEl, 'Sheet Bottom is required');
+        if (!sheetTopVal) markErr(topEl, 'Sheet Top is required');
+        if (!chemVal) markErr(chemEl, 'Chemical is required');
+        if (!opVal) markErr(opEl, 'Operator name is required');
+        if (!Number.isFinite(denNum) || denNum < 0) markErr(denEl, 'Density (DEN) must be valid');
+        if (!Number.isFinite(rewNum) || rewNum < 0) markErr(rewEl, 'Rework must be 0 or greater');
+
+        if (errors.length > 0) {
+          const banner = document.getElementById('entryValidationBanner');
+          const txt = document.getElementById('entryValidationText');
+          if (txt) {
+            txt.textContent = `Please enter valid details: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ''}.`;
+          }
+          if (banner) banner.classList.add('show');
+          showToast('⚠️ Please enter correct details in highlighted fields');
+          return;
+        }
+
+        const uniqueId = Date.now() + Math.floor(Math.random() * 1000);
+        const newRow = normalizeRow({
+          id: uniqueId,
+          category: document.getElementById('inCat').value,
+          date: dateVal,
+          so: soVal,
+          flagged: FLAGGED_SOS.has(soVal),
+          customer: document.getElementById('inCustomer').value,
+          product: prodVal,
+          L: lNum,
+          W: wNum,
+          ptt: pttNum,
+          qty: qtyNum,
+          sheetBot: sheetBotVal,
+          sheetTop: sheetTopVal,
+          chem: chemVal,
+          operator: opVal,
+          den: denNum,
+          rework: rewNum,
+          qcStatus: 'PENDING'
+        }, rows.length);
+
+        rows.push(newRow);
+        saveData('ROW_ADDED');
+        syncDateFilterOptions();
+        renderAll();
+        recordAuditEvent('ROW_ADDED', `${newRow.category} • Date: ${newRow.date} • SO: ${newRow.so} • ${calcRowSqm(newRow).toFixed(2)} m²`);
+        if (soEl) soEl.value = '';
+        showToast(`✔ Saved SO ${soVal} (${calcRowSqm(newRow).toFixed(2)} m²) — syncing live`);
+      } finally {
+        isSavingRow = false;
+      }
+    }
+
+    function toggleRowFlag(id) {
+      const r = rows.find(item => item.id === id);
+      if (!r) return;
+      r.flagged = !r.flagged;
+      saveData('PRIORITY_FLAG');
+      renderTable();
+      recordAuditEvent('PRIORITY_FLAG', `${r.flagged ? 'Flagged' : 'Unflagged'} SO ${r.so} (${r.date})`);
+    }
+
+    function cycleQcStatus(id) {
+      const r = rows.find(item => item.id === id);
+      if (!r) return;
+
+      if (r.qcStatus === 'PENDING') {
+        const targetRows = getTableFilteredRows();
+        const previousStates = targetRows.map(item => ({ id: item.id, qcStatus: item.qcStatus }));
+        let updatedCount = 0;
+
+        targetRows.forEach(item => {
+          if (item.qcStatus !== 'ACCEPT') {
+            item.qcStatus = 'ACCEPT';
+            updatedCount += 1;
+          }
+        });
+
+        if (updatedCount > 0) {
+          saveData('QC_BULK_ACCEPT');
+          renderAll();
+          recordAuditEvent('QC_BULK_ACCEPT', `Ticked ${updatedCount} rows to ACCEPT (triggered from SO ${r.so}, ${r.date})`);
+          showToast(`✔ Ticked ${updatedCount} row${updatedCount > 1 ? 's' : ''} to ACCEPT`, () => {
+            previousStates.forEach(prev => {
+              const found = rows.find(item => item.id === prev.id);
+              if (found) found.qcStatus = prev.qcStatus;
+            });
+            saveData('QC_BULK_UNDO');
+            renderAll();
+            recordAuditEvent('QC_BULK_UNDO', `Reverted bulk ACCEPT of ${updatedCount} rows`);
+            showToast('↩ Reverted bulk QC ACCEPT');
+          });
+          return;
+        }
+      }
+
+      const order = ['PENDING', 'ACCEPT', 'REJECT'];
+      r.qcStatus = order[(order.indexOf(r.qcStatus) + 1) % order.length];
+      saveData('QC_STATUS');
+      renderAll();
+      recordAuditEvent('QC_STATUS', `SO ${r.so} (${r.date}) set to ${r.qcStatus}`);
+    }
+
+    function requestSecureDelete(id) {
+      const target = rows.find(r => r.id === id);
+      if (!target) return;
+      pendingDeleteRowId = id;
+      const sqm = calcRowSqm(target).toFixed(2);
+      const preview = document.getElementById('deleteRowPreview');
+      if (preview) {
+        preview.innerHTML = `
+          <div><strong>Date:</strong> ${escapeHtml(target.date)} &nbsp;|&nbsp; <strong>Category:</strong> ${CATEGORY_META[target.category].label}</div>
+          <div><strong>Sales Order:</strong> ${escapeHtml(target.so)} &nbsp;|&nbsp; <strong>Profile:</strong> ${escapeHtml(target.product)}</div>
+          <div><strong>Size:</strong> ${target.L} × ${target.W} × ${target.ptt} mm &nbsp;|&nbsp; <strong>QTY:</strong> ${target.qty} &nbsp;|&nbsp; <strong>SQM:</strong> ${sqm} m²</div>
+        `;
+      }
+      document.getElementById('secureDeleteModal')?.classList.add('open');
+    }
+
+    function closeSecureDeleteModal() {
+      pendingDeleteRowId = null;
+      document.getElementById('secureDeleteModal')?.classList.remove('open');
+    }
+
+    function executeFinalDelete() {
+      if (pendingDeleteRowId === null) return;
+      const deleted = rows.find(r => r.id === pendingDeleteRowId);
+      rows = rows.filter(r => r.id !== pendingDeleteRowId);
+      saveData('ROW_DELETED');
+      syncDateFilterOptions();
+      renderAll();
+      closeSecureDeleteModal();
+      if (deleted) {
+        recordAuditEvent('ROW_DELETED', `Deleted SO ${deleted.so} (${deleted.date}, ${calcRowSqm(deleted).toFixed(2)} m²)`);
+      }
+      showToast(`🗑️ Record deleted${deleted ? ` (SO ${deleted.so})` : ''} — syncing live`);
+    }
+
+    function togglePrimaryGraph() {
+      graph1Open = !graph1Open;
+      const body = document.getElementById('primaryGraphBody');
+      const btn = document.getElementById('toggleGraph1Btn');
+      if (body) body.classList.toggle('collapsed', !graph1Open);
+      if (btn) btn.textContent = graph1Open ? '▲ Hide Graph' : '▼ Show Graph';
+      if (graph1Open) renderPrimaryGraph();
+    }
+
+    function setPrimaryGraphMode(mode) {
+      primaryGraphMode = mode;
+      document.getElementById('modeGroupedBtn')?.classList.toggle('active', mode === 'GROUPED');
+      document.getElementById('modeStackedBtn')?.classList.toggle('active', mode === 'STACKED');
+      if (!graph1Open) {
+        togglePrimaryGraph();
+      } else {
+        renderPrimaryGraph();
+      }
+    }
+
+    function filterByChartDate(dateKey) {
+      selectedDate = (selectedDate === dateKey) ? 'ALL' : dateKey;
+      const sel = document.getElementById('dateFilterSelect');
+      const nativePicker = document.getElementById('nativeDatePicker');
+      if (sel) sel.value = selectedDate;
+      if (nativePicker) {
+        nativePicker.value = (selectedDate !== 'ALL' && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) ? selectedDate : '';
+      }
+      currentPage = 1;
+      renderAll();
+      showToast(selectedDate === 'ALL' ? 'Showing all production dates' : `Filtered to ${getSelectedDateDisplayLabel()}`);
+    }
+
+    function renderPrimaryGraph() {
+      const container = document.getElementById('primaryGraphContainer');
+      const statsSub = document.getElementById('primaryGraphStats');
+      if (!container) return;
+
+      const dateEntries = getUniqueDateEntries();
+      if (dateEntries.length === 0) {
+        container.innerHTML = `<div style="padding:20px; color:#64748B; font-weight:700;">No production data available to chart.</div>`;
+        return;
+      }
+
+      const matrix = dateEntries.map(dEntry => {
+        const entry = { key: dEntry.key, date: dEntry.label, PUR: 0, PIR: 0, TILE: 0, SINGLE: 0, total: 0 };
+        rows.forEach(r => {
+          if (getCanonicalDateKey(r.date) === dEntry.key) {
+            const s = calcRowSqm(r);
+            entry[r.category] = (entry[r.category] || 0) + s;
+            entry.total += s;
+          }
+        });
+        return entry;
+      });
+
+      const peak = matrix.reduce((best, cur) => (cur.total > best.total ? cur : best), matrix[0]);
+      const avgSqm = matrix.reduce((acc, cur) => acc + cur.total, 0) / matrix.length;
+      if (statsSub) {
+        statsSub.textContent = `🏆 Peak Day: ${peak.date} (${peak.total.toFixed(1)} m²) • 📊 Daily Avg: ${avgSqm.toFixed(1)} m²`;
+      }
+
+      const colW = primaryGraphMode === 'GROUPED' ? 116 : 92;
+      const padL = 56;
+      const padR = 24;
+      const padT = 34;
+      const padB = 56;
+      const chartH = 230;
+      const svgW = Math.max(760, padL + padR + matrix.length * colW);
+      const svgH = padT + chartH + padB;
+
+      let maxVal = 100;
+      if (primaryGraphMode === 'GROUPED') {
+        matrix.forEach(m => {
+          maxVal = Math.max(maxVal, m.PUR, m.PIR, m.TILE, m.SINGLE);
+        });
+      } else {
+        matrix.forEach(m => {
+          maxVal = Math.max(maxVal, m.total);
+        });
+      }
+      maxVal = Math.ceil((maxVal * 1.15) / 100) * 100;
+
+      let gridSvg = '';
+      for (let i = 0; i <= 4; i++) {
+        const val = (maxVal / 4) * i;
+        const y = padT + chartH - (chartH * i) / 4;
+        gridSvg += `
+          <line x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}" stroke="#E2E8F0" stroke-dasharray="4 3" />
+          <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" font-weight="700" fill="#64748B">${Math.round(val)}</text>
+        `;
+      }
+
+      let barsSvg = '';
+      const trendPts = [];
+      const cats = ['PUR', 'PIR', 'TILE', 'SINGLE'];
+
+      matrix.forEach((m, idx) => {
+        const x0 = padL + idx * colW;
+        const cx = x0 + colW / 2;
+        const isSel = selectedDate === m.key;
+        const safeDateKeyAttr = escapeJsAttr(m.key);
+
+        barsSvg += `
+          <g style="cursor:pointer;" onclick="filterByChartDate('${safeDateKeyAttr}')">
+            <rect x="${x0 + 4}" y="${padT}" width="${colW - 8}" height="${chartH}" rx="6" fill="${isSel ? '#FEF3C7' : 'transparent'}" />
+        `;
+
+        if (primaryGraphMode === 'GROUPED') {
+          const barW = 18;
+          const gap = 4;
+          const groupW = cats.length * barW + (cats.length - 1) * gap;
+          const startX = cx - groupW / 2;
+          cats.forEach((c, cIdx) => {
+            const val = m[c] || 0;
+            const h = maxVal > 0 ? (val / maxVal) * chartH : 0;
+            const bx = startX + cIdx * (barW + gap);
+            const by = padT + chartH - h;
+            barsSvg += `<rect x="${bx}" y="${by}" width="${barW}" height="${Math.max(h, val > 0 ? 3 : 0)}" rx="3" fill="${CATEGORY_META[c].color}" />`;
+            if (val > 0) {
+              barsSvg += `<text x="${bx + barW / 2}" y="${by - 4}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#1E293B">${Math.round(val)}</text>`;
+            }
+          });
+        } else {
+          let curY = padT + chartH;
+          const barW = 38;
+          const bx = cx - barW / 2;
+          cats.forEach(c => {
+            const val = m[c] || 0;
+            if (val > 0) {
+              const h = (val / maxVal) * chartH;
+              curY -= h;
+              barsSvg += `<rect x="${bx}" y="${curY}" width="${barW}" height="${h}" fill="${CATEGORY_META[c].color}" />`;
+            }
+          });
+          trendPts.push(`${cx},${curY}`);
+          barsSvg += `<text x="${cx}" y="${curY - 8}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#0F172A">${m.total.toFixed(0)} m²</text>`;
+        }
+
+        barsSvg += `
+            <text x="${cx}" y="${padT + chartH + 17}" text-anchor="middle" font-size="11" font-weight="800" fill="${isSel ? '#B45309' : '#0F172A'}">${escapeHtml(m.date)}</text>
+            <text x="${cx}" y="${padT + chartH + 32}" text-anchor="middle" font-size="10" font-weight="700" fill="#64748B">Total: ${m.total.toFixed(0)} m²</text>
+          </g>
+        `;
+      });
+
+      let trendSvg = '';
+      if (primaryGraphMode === 'STACKED' && trendPts.length > 1) {
+        trendSvg = `
+          <polyline fill="none" stroke="#3E2A1E" stroke-width="2.5" points="${trendPts.join(' ')}" />
+          ${trendPts.map(pt => {
+            const [px, py] = pt.split(',');
+            return `<circle cx="${px}" cy="${py}" r="4.5" fill="#E69F45" stroke="#3E2A1E" stroke-width="2" />`;
+          }).join('')}
+        `;
+      }
+
+      container.innerHTML = `
+        <svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg">
+          ${gridSvg}
+          <line x1="${padL}" y1="${padT + chartH}" x2="${svgW - padR}" y2="${padT + chartH}" stroke="#94A3B8" stroke-width="1.5" />
+          ${barsSvg}
+          ${trendSvg}
+        </svg>
+      `;
+    }
+
+    function toggleExtraGraph() {
+      graph2Open = !graph2Open;
+      const body = document.getElementById('extraGraphBody');
+      const btn = document.getElementById('toggleGraph2Btn');
+      if (body) body.classList.toggle('collapsed', !graph2Open);
+      if (btn) btn.textContent = graph2Open ? '▲ Hide Graph' : '▼ Show Graph';
+      if (graph2Open) renderExtraGraph();
+    }
+
+    function renderExtraGraph() {
+      const container = document.getElementById('extraGraphContainer');
+      const statsSub = document.getElementById('extraGraphStats');
+      if (!container) return;
+
+      const dateEntries = getUniqueDateEntries();
+      if (dateEntries.length === 0) {
+        container.innerHTML = `<div style="padding:20px; color:#64748B; font-weight:700;">No production data available to chart.</div>`;
+        return;
+      }
+
+      const series = dateEntries.map(dEntry => {
+        let sqm = 0;
+        let qty = 0;
+        rows.forEach(r => {
+          if (getCanonicalDateKey(r.date) === dEntry.key) {
+            sqm += calcRowSqm(r);
+            qty += r.qty;
+          }
+        });
+        return { key: dEntry.key, date: dEntry.label, sqm, qty };
+      });
+
+      const peakQty = series.reduce((best, cur) => (cur.qty > best.qty ? cur : best), series[0]);
+      if (statsSub) {
+        statsSub.textContent = `🏆 Peak Volume: ${peakQty.date} (${peakQty.qty.toLocaleString()} pcs / ${peakQty.sqm.toFixed(1)} m²)`;
+      }
+
+      const colW = 104;
+      const padL = 56;
+      const padR = 56;
+      const padT = 34;
+      const padB = 54;
+      const chartH = 220;
+      const svgW = Math.max(760, padL + padR + series.length * colW);
+      const svgH = padT + chartH + padB;
+
+      const maxSqm = Math.ceil((Math.max(100, ...series.map(s => s.sqm)) * 1.15) / 100) * 100;
+      const maxQty = Math.ceil((Math.max(50, ...series.map(s => s.qty)) * 1.15) / 50) * 50;
+
+      let gridSvg = '';
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + chartH - (chartH * i) / 4;
+        const sVal = Math.round((maxSqm / 4) * i);
+        const qVal = Math.round((maxQty / 4) * i);
+        gridSvg += `
+          <line x1="${padL}" y1="${y}" x2="${svgW - padR}" y2="${y}" stroke="#E2E8F0" stroke-dasharray="4 3" />
+          <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" font-weight="700" fill="#B45309">${sVal} m²</text>
+          <text x="${svgW - padR + 8}" y="${y + 4}" text-anchor="start" font-size="10.5" font-weight="700" fill="#0284C7">${qVal} pcs</text>
+        `;
+      }
+
+      let barsSvg = '';
+      series.forEach((s) => {
+        const x0 = padL + series.indexOf(s) * colW;
+        const cx = x0 + colW / 2;
+        const isSel = selectedDate === s.key;
+        const safeDateKeyAttr = escapeJsAttr(s.key);
+
+        const hSqm = (s.sqm / maxSqm) * chartH;
+        const hQty = (s.qty / maxQty) * chartH;
+        const ySqm = padT + chartH - hSqm;
+        const yQty = padT + chartH - hQty;
+
+        barsSvg += `
+          <g style="cursor:pointer;" onclick="filterByChartDate('${safeDateKeyAttr}')">
+            <rect x="${x0 + 4}" y="${padT}" width="${colW - 8}" height="${chartH}" rx="6" fill="${isSel ? '#FEF3C7' : 'transparent'}" />
+            <rect x="${cx - 24}" y="${ySqm}" width="21" height="${Math.max(hSqm, 3)}" rx="4" fill="#E69F45" />
+            <text x="${cx - 13.5}" y="${ySqm - 5}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400E">${Math.round(s.sqm)}</text>
+            <rect x="${cx + 3}" y="${yQty}" width="21" height="${Math.max(hQty, 3)}" rx="4" fill="#0284C7" />
+            <text x="${cx + 13.5}" y="${yQty - 5}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#075985">${s.qty}</text>
+            <text x="${cx}" y="${padT + chartH + 17}" text-anchor="middle" font-size="11" font-weight="800" fill="${isSel ? '#B45309' : '#0F172A'}">${escapeHtml(s.date)}</text>
+            <text x="${cx}" y="${padT + chartH + 32}" text-anchor="middle" font-size="10" font-weight="700" fill="#64748B">${s.qty} pcs</text>
+          </g>
+        `;
+      });
+
+      container.innerHTML = `
+        <svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg">
+          ${gridSvg}
+          <line x1="${padL}" y1="${padT + chartH}" x2="${svgW - padR}" y2="${padT + chartH}" stroke="#94A3B8" stroke-width="1.5" />
+          ${barsSvg}
+        </svg>
+      `;
+    }
+
+    function openEditModal(id) {
+      const target = rows.find(r => r.id === id);
+      if (!target) return;
+      editingRowId = id;
+      pendingEditedPayload = null;
+
+      document.getElementById('editValidationBanner')?.classList.remove('show');
+      document.querySelectorAll('#editRowModal .input-error').forEach(el => el.classList.remove('input-error'));
+      const confirmBox = document.getElementById('editConfirmBox');
+      const step1Box = document.getElementById('editStep1Actions');
+      if (confirmBox) confirmBox.style.display = 'none';
+      if (step1Box) step1Box.style.display = 'flex';
+
+      document.getElementById('edCat').value = target.category;
+      document.getElementById('edDate').value = target.date;
+      document.getElementById('edSo').value = target.so;
+      document.getElementById('edCustomer').value = target.customer;
+      document.getElementById('edProduct').value = target.product;
+      document.getElementById('edL').value = target.L;
+      document.getElementById('edW').value = target.W;
+      document.getElementById('edPtt').value = target.ptt;
+      document.getElementById('edQty').value = target.qty;
+      document.getElementById('edSheetBot').value = target.sheetBot;
+      document.getElementById('edSheetTop').value = target.sheetTop;
+      document.getElementById('edChem').value = target.chem;
+      document.getElementById('edOperator').value = target.operator;
+      document.getElementById('edDen').value = target.den;
+      document.getElementById('edRework').value = target.rework;
+      document.getElementById('edQcStatus').value = target.qcStatus;
+      calcEditSqm();
+
+      document.getElementById('editRowModal')?.classList.add('open');
+    }
+
+    function closeEditModal() {
+      editingRowId = null;
+      pendingEditedPayload = null;
+      document.getElementById('editRowModal')?.classList.remove('open');
+    }
+
+    function cancelEditConfirmStep() {
+      pendingEditedPayload = null;
+      const confirmBox = document.getElementById('editConfirmBox');
+      const step1Box = document.getElementById('editStep1Actions');
+      if (confirmBox) confirmBox.style.display = 'none';
+      if (step1Box) step1Box.style.display = 'flex';
+    }
+
+    function calcEditSqm() {
+      const L = sanitizeNonNeg(document.getElementById('edL')?.value, 0);
+      const W = sanitizeNonNeg(document.getElementById('edW')?.value, 0);
+      const qty = sanitizeNonNeg(document.getElementById('edQty')?.value, 0);
+      const sqm = (L / 1000) * (W / 1000) * qty;
+      const out = document.getElementById('edSqmPreview');
+      if (out) out.value = sqm.toFixed(2);
+    }
+
+    function saveEditedRow() {
+      if (editingRowId === null) return;
+      document.getElementById('editValidationBanner')?.classList.remove('show');
+      document.querySelectorAll('#editRowModal .input-error').forEach(el => el.classList.remove('input-error'));
+
+      const dateEl = document.getElementById('edDate');
+      const soEl = document.getElementById('edSo');
+      const prodEl = document.getElementById('edProduct');
+      const lEl = document.getElementById('edL');
+      const wEl = document.getElementById('edW');
+      const pttEl = document.getElementById('edPtt');
+      const qtyEl = document.getElementById('edQty');
+      const botEl = document.getElementById('edSheetBot');
+      const topEl = document.getElementById('edSheetTop');
+      const chemEl = document.getElementById('edChem');
+      const opEl = document.getElementById('edOperator');
+      const denEl = document.getElementById('edDen');
+      const rewEl = document.getElementById('edRework');
+
+      const errors = [];
+      const markErr = (el, msg) => {
+        if (el) el.classList.add('input-error');
+        errors.push(msg);
+      };
+
+      const dateVal = (dateEl?.value || '').trim();
+      const soVal = (soEl?.value || '').trim();
+      const prodVal = (prodEl?.value || '').trim();
+      const sheetBotVal = (botEl?.value || '').trim();
+      const sheetTopVal = (topEl?.value || '').trim();
+      const chemVal = (chemEl?.value || '').trim();
+      const opVal = (opEl?.value || '').trim();
+
+      const lNum = Number(lEl?.value);
+      const wNum = Number(wEl?.value);
+      const pttNum = Number(pttEl?.value);
+      const qtyNum = Number(qtyEl?.value);
+      const denNum = Number(denEl?.value);
+      const rewNum = Number(rewEl?.value);
+
+      if (!dateVal) markErr(dateEl, 'Production Date is required');
+      if (!soVal || soVal.length < 2) markErr(soEl, 'Sales / Work Order is required');
+      if (!prodVal) markErr(prodEl, 'Product Profile is required');
+      if (!Number.isFinite(lNum) || lNum < 100 || lNum > 30000) markErr(lEl, 'Length L must be between 100 and 30,000 mm');
+      if (!Number.isFinite(wNum) || wNum < 100 || wNum > 5000) markErr(wEl, 'Width W must be between 100 and 5,000 mm');
+      if (!Number.isFinite(pttNum) || pttNum < 0 || pttNum > 500) markErr(pttEl, 'Thickness P T T must be 0 or greater');
+      if (!Number.isFinite(qtyNum) || qtyNum <= 0 || !Number.isInteger(qtyNum)) markErr(qtyEl, 'QTY must be a whole number greater than 0');
+      if (!sheetBotVal) markErr(botEl, 'Sheet Bottom is required');
+      if (!sheetTopVal) markErr(topEl, 'Sheet Top is required');
+      if (!chemVal) markErr(chemEl, 'Chemical is required');
+      if (!opVal) markErr(opEl, 'Operator name is required');
+      if (!Number.isFinite(denNum) || denNum < 0) markErr(denEl, 'Density (DEN) must be valid');
+      if (!Number.isFinite(rewNum) || rewNum < 0) markErr(rewEl, 'Rework must be 0 or greater');
+
+      if (errors.length > 0) {
+        const banner = document.getElementById('editValidationBanner');
+        const txt = document.getElementById('editValidationText');
+        if (txt) {
+          txt.textContent = `Please enter valid details: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ''}.`;
+        }
+        if (banner) banner.classList.add('show');
+        showToast('⚠️ Please fix highlighted fields before updating');
+        return;
+      }
+
+      const idx = rows.findIndex(r => r.id === editingRowId);
+      if (idx === -1) return;
+
+      const existing = rows[idx];
+      const candidateRow = normalizeRow({
+        ...existing,
+        category: document.getElementById('edCat').value,
+        date: dateVal,
+        so: soVal,
+        flagged: existing.flagged || FLAGGED_SOS.has(soVal),
+        customer: document.getElementById('edCustomer').value,
+        product: prodVal,
+        L: lNum,
+        W: wNum,
+        ptt: pttNum,
+        qty: qtyNum,
+        sheetBot: sheetBotVal,
+        sheetTop: sheetTopVal,
+        chem: chemVal,
+        operator: opVal,
+        den: denNum,
+        rework: rewNum,
+        qcStatus: document.getElementById('edQcStatus').value
+      }, idx);
+
+      pendingEditedPayload = candidateRow;
+      const oldSqm = calcRowSqm(existing).toFixed(2);
+      const newSqm = calcRowSqm(candidateRow).toFixed(2);
+
+      const summaryEl = document.getElementById('editConfirmSummary');
+      if (summaryEl) {
+        summaryEl.innerHTML = `
+          <div><strong>Date:</strong> ${escapeHtml(candidateRow.date)} &nbsp;|&nbsp; <strong>Category:</strong> ${CATEGORY_META[candidateRow.category].label} &nbsp;|&nbsp; <strong>Sales Order:</strong> ${escapeHtml(candidateRow.so)}</div>
+          <div><strong>Profile &amp; Size:</strong> ${escapeHtml(candidateRow.product)} — ${candidateRow.L} × ${candidateRow.W} × ${candidateRow.ptt} mm &nbsp;|&nbsp; <strong>QTY:</strong> ${candidateRow.qty} pcs</div>
+          <div><strong>Area (SQM):</strong> <span style="color:#64748B; text-decoration:line-through;">${oldSqm} m²</span> → <strong style="color:#15803D; font-size:13.5px;">${newSqm} m²</strong> &nbsp;|&nbsp; <strong>QC Status:</strong> ${candidateRow.qcStatus}</div>
+          <div><strong>Sheets &amp; Chem:</strong> ${escapeHtml(candidateRow.sheetBot)} / ${escapeHtml(candidateRow.sheetTop)} (${escapeHtml(candidateRow.chem)}) &nbsp;|&nbsp; <strong>Operator:</strong> ${escapeHtml(candidateRow.operator)}</div>
+        `;
+      }
+
+      const confirmBox = document.getElementById('editConfirmBox');
+      const step1Box = document.getElementById('editStep1Actions');
+      if (step1Box) step1Box.style.display = 'none';
+      if (confirmBox) confirmBox.style.display = 'block';
+    }
+
+    function executeConfirmedEdit() {
+      if (editingRowId === null || !pendingEditedPayload) return;
+      const idx = rows.findIndex(r => r.id === editingRowId);
+      if (idx === -1) return;
+
+      rows[idx] = pendingEditedPayload;
+      const savedSo = rows[idx].so;
+      const savedDate = rows[idx].date;
+      const savedSqm = calcRowSqm(rows[idx]).toFixed(2);
+
+      saveData('ROW_EDITED');
+      syncDateFilterOptions();
+      renderAll();
+      closeEditModal();
+      recordAuditEvent('ROW_EDITED', `Updated SO ${savedSo} (${savedDate}) -> ${savedSqm} m², QC: ${rows[idx].qcStatus}`);
+      showToast(`✔ Confirmed & Updated SO ${savedSo} (${savedSqm} m²) — syncing live`);
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('reportTableBody');
+      const mobileList = document.getElementById('mobileCardsList');
+      const countEl = document.getElementById('visibleRowsCount');
+      const pagEl = document.getElementById('paginationControls');
+      if (!tbody) return;
+
+      const filtered = getTableFilteredRows();
+      updateSearchFilterStatus(filtered);
+      const totalFiltered = filtered.length;
+
+      let startIdx = 0;
+      let pageRows = filtered;
+      let totalPages = 1;
+
+      if (pageSize !== 'ALL' && totalFiltered > 0) {
+        totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        startIdx = (currentPage - 1) * pageSize;
+        pageRows = filtered.slice(startIdx, startIdx + pageSize);
+      } else {
+        currentPage = 1;
+      }
+
+      if (countEl) {
+        if (totalFiltered === 0) {
+          countEl.textContent = '0';
+        } else if (pageSize === 'ALL' || totalPages === 1) {
+          countEl.textContent = totalFiltered.toLocaleString();
+        } else {
+          countEl.textContent = `${startIdx + 1}–${startIdx + pageRows.length} of ${totalFiltered.toLocaleString()}`;
+        }
+      }
+
+      if (pagEl) {
+        if (pageSize !== 'ALL' && totalPages > 1) {
+          pagEl.innerHTML = `
+            <button type="button" class="btn btn-light" style="padding:4px 8px; font-size:11.5px;" ${currentPage <= 1 ? 'disabled' : ''} onclick="goToPage(${currentPage - 1})">◀ Prev</button>
+            <span style="font-size:11.5px; font-weight:700; color:#334155;">Page ${currentPage}/${totalPages}</span>
+            <button type="button" class="btn btn-light" style="padding:4px 8px; font-size:11.5px;" ${currentPage >= totalPages ? 'disabled' : ''} onclick="goToPage(${currentPage + 1})">Next ▶</button>
+          `;
+        } else {
+          pagEl.innerHTML = '';
+        }
+      }
+
+      if (pageRows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="19" style="padding:24px; color:#64748B; font-weight:700;">No production rows match your current Date / Category / Search filter.</td></tr>`;
+        if (mobileList) {
+          mobileList.innerHTML = `<div style="padding:24px; text-align:center; color:#64748B; font-weight:700;">No production rows match your current Date / Category / Search filter.</div>`;
+        }
+        return;
+      }
+
+      if (mobileList) {
+        mobileList.innerHTML = pageRows.map((r, idx) => {
+          const sqm = calcRowSqm(r);
+          const sn = startIdx + idx + 1;
+          const qcLabel = r.qcStatus === 'PENDING' ? 'PENDING • Tick All ✔' : `QC: ${r.qcStatus}`;
+          return `
+            <article class="m-card ${r.flagged ? 'flagged' : ''}">
+              <div class="m-card-top">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span style="font-size:11px; font-weight:800; color:#64748B;">#${sn}</span>
+                  <span class="cat-badge ${r.category}">${CATEGORY_META[r.category].short}</span>
+                  <strong style="font-size:13.5px; color:#0F172A; cursor:pointer;" onclick="toggleRowFlag(${r.id})">SO: ${escapeHtml(r.so)}</strong>
+                </div>
+                <span style="background:#FEF6EA; border:1px solid #E69F45; color:#78350F; padding:3px 9px; border-radius:999px; font-weight:800; font-size:12.5px;">
+                  ${sqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 })} m²
+                </span>
+              </div>
+              <div class="m-card-grid">
+                <div class="m-card-item"><span>Date</span><strong>${escapeHtml(r.date)}</strong></div>
+                <div class="m-card-item"><span>Profile &amp; QTY</span><strong>${escapeHtml(r.product)} • ${r.qty} pcs</strong></div>
+                <div class="m-card-item"><span>Size (L × W × PTT)</span><strong>${r.L} × ${r.W} × ${r.ptt} mm</strong></div>
+                <div class="m-card-item"><span>Sheets &amp; Chem</span><strong>${escapeHtml(r.sheetBot)} / ${escapeHtml(r.chem)}</strong></div>
+              </div>
+              <div class="m-card-actions">
+                <button type="button" class="qc-pill qc-${r.qcStatus}" style="min-height:36px; padding:5px 11px;" title="${r.qcStatus === 'PENDING' ? 'Tap to mark all filtered rows as ACCEPT' : 'Tap to cycle QC status'}" onclick="cycleQcStatus(${r.id})">${qcLabel}</button>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="m-btn" style="color:#1E40AF; border:1.5px solid #93C5FD; background:#EFF6FF;" onclick="openEditModal(${r.id})">✏️ Edit</button>
+                  <button type="button" class="m-btn" style="color:#991B1B; border:1.5px solid #FCA5A5; background:#FEF2F2;" onclick="requestSecureDelete(${r.id})">🗑️ Delete</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      tbody.innerHTML = pageRows.map((r, idx) => {
+        const sqm = calcRowSqm(r);
+        const soClass = r.flagged ? 'so-flagged' : 'so-normal';
+        const sn = startIdx + idx + 1;
+        const qcCellLabel = r.qcStatus === 'PENDING' ? 'PENDING ✔ All' : r.qcStatus;
+        return `
+          <tr>
+            <td>${sn}</td>
+            <td><span class="cat-badge ${r.category}">${CATEGORY_META[r.category].short}</span></td>
+            <td style="font-weight:700;">${escapeHtml(r.date)}</td>
+            <td class="${soClass}" title="Click to toggle priority pink highlight" onclick="toggleRowFlag(${r.id})">${escapeHtml(r.so)}</td>
+            <td>${escapeHtml(r.customer)}</td>
+            <td style="font-weight:700;">${escapeHtml(r.product)}</td>
+            <td>${r.L}</td>
+            <td>${r.W}</td>
+            <td>${r.ptt}</td>
+            <td style="font-weight:700;">${r.qty}</td>
+            <td class="sqm-cell">${sqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</td>
+            <td>${escapeHtml(r.sheetBot)}</td>
+            <td>${escapeHtml(r.sheetTop)}</td>
+            <td>${escapeHtml(r.chem)}</td>
+            <td>${escapeHtml(r.operator)}</td>
+            <td>${r.den}</td>
+            <td>${r.rework}</td>
+            <td><button type="button" class="qc-pill qc-${r.qcStatus}" title="${r.qcStatus === 'PENDING' ? 'Click to tick all filtered rows to ACCEPT' : 'Click to cycle QC status'}" onclick="cycleQcStatus(${r.id})">${qcCellLabel}</button></td>
+            <td class="no-print sticky-action">
+              <div style="display:inline-flex; gap:5px; align-items:center;">
+                <button type="button" class="btn btn-light" style="padding:4px 8px; font-size:11px; color:#1E40AF; border-color:#93C5FD; background:#EFF6FF;" onclick="openEditModal(${r.id})" title="Edit Row Details">✏️ Edit</button>
+                <button type="button" class="btn btn-light" style="padding:4px 8px; font-size:11px; color:#991B1B; border-color:#FCA5A5; background:#FEF2F2;" onclick="requestSecureDelete(${r.id})" title="Delete Row">🗑️ Del</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openPasteModal() {
+      document.getElementById('pasteModal')?.classList.add('open');
+      const area = document.getElementById('excelPasteArea');
+      if (area) {
+        area.value = '';
+        area.focus();
+      }
+    }
+
+    function closePasteModal() {
+      document.getElementById('pasteModal')?.classList.remove('open');
+    }
+
+    function importPastedExcelRows() {
+      if (isImportingExcel) return;
+      isImportingExcel = true;
+      try {
+        const rawText = document.getElementById('excelPasteArea')?.value || '';
+        const assignedCat = document.getElementById('pasteCategorySelect')?.value || 'AUTO';
+        const lines = rawText.split(/\r?\n/).filter(l => l.trim().length > 0);
+
+        if (lines.length === 0) {
+          showToast('Please paste at least one Excel row first');
+          return;
+        }
+
+        let lastDate = getUniqueDatesInOrder().slice(-1)[0] || 'Nov 1, 2026';
+        let lastSo = '';
+        let lastProduct = '35/200';
+        let addedCount = 0;
+
+        lines.forEach((line, idx) => {
+          const cols = line.split('\t').map(c => c.trim());
+          const upperLine = line.toUpperCase();
+          if (upperLine.includes('SALES ORDER') || upperLine.includes('DAILY PANEL PRODUCTION') || upperLine.includes('SHEET BOTTOM')) {
+            return;
+          }
+
+          const cDate = cols[0] || '';
+          const cSo = cols[1] || '';
+          const cCust = cols[2] || '';
+          const cProd = cols[3] || '';
+          const cL = parseFloat(cols[4]);
+          const cW = parseFloat(cols[5]);
+          const cPtt = parseFloat(cols[6]);
+          const cQty = parseFloat(cols[7]);
+
+          if (!Number.isFinite(cL) || cL <= 0 || !Number.isFinite(cQty) || cQty <= 0) {
+            return;
+          }
+
+          if (cDate) lastDate = cDate;
+          if (cSo) lastSo = cSo;
+          if (cProd) lastProduct = cProd;
+
+          const sheetBot = cols[9] || cols[10] || 'GI.20X9002';
+          const sheetTop = cols[11] || cols[12] || sheetBot;
+          const chem = cols[13] || cols[11] || 'PUR';
+          const operator = cols[14] || '';
+          const den = parseFloat(cols[15]) || 35;
+          const rework = parseFloat(cols[16]) || 0;
+
+          let cat = assignedCat;
+          if (cat === 'AUTO') {
+            const uChem = chem.toUpperCase();
+            if (uChem.includes('PIR')) cat = 'PIR';
+            else if (uChem.includes('TILE')) cat = 'TILE';
+            else if (uChem.includes('SINGLE') || (Number.isFinite(cPtt) && cPtt === 0)) cat = 'SINGLE';
+            else cat = 'PUR';
+          }
+
+          rows.push(normalizeRow({
+            id: Date.now() + idx + Math.floor(Math.random() * 1000),
+            category: cat,
+            date: lastDate,
+            so: lastSo,
+            flagged: FLAGGED_SOS.has(lastSo),
+            customer: cCust,
+            product: lastProduct,
+            L: cL,
+            W: Number.isFinite(cW) && cW > 0 ? cW : 1000,
+            ptt: Number.isFinite(cPtt) ? cPtt : 50,
+            qty: cQty,
+            sheetBot,
+            sheetTop,
+            chem,
+            operator,
+            den,
+            rework,
+            qcStatus: 'PENDING'
+          }, rows.length));
+          addedCount++;
+        });
+
+        if (addedCount > 0) {
+          saveData('EXCEL_IMPORT');
+          syncDateFilterOptions();
+          renderAll();
+          closePasteModal();
+          recordAuditEvent('EXCEL_IMPORT', `Pasted ${addedCount} Excel rows (Category mode: ${assignedCat})`);
+          showToast(`✔ Imported ${addedCount} Excel rows in exact order — syncing live!`);
+        } else {
+          showToast('No valid data rows detected — check copied columns');
+        }
+      } finally {
+        isImportingExcel = false;
+      }
+    }
+
+    function buildFormattedDateSqmReportText() {
+      const dateLabel = selectedDate === 'ALL' ? 'All Production Dates' : getSelectedDateDisplayLabel();
+      const dateRows = getDateFilteredRows();
+      const byCat = { PUR: 0, PIR: 0, TILE: 0, SINGLE: 0 };
+      const qtyByCat = { PUR: 0, PIR: 0, TILE: 0, SINGLE: 0 };
+      let totalSqm = 0;
+      let totalQty = 0;
+      let acceptedRows = 0;
+
+      dateRows.forEach(r => {
+        const s = calcRowSqm(r);
+        byCat[r.category] = (byCat[r.category] || 0) + s;
+        qtyByCat[r.category] = (qtyByCat[r.category] || 0) + r.qty;
+        totalSqm += s;
+        totalQty += r.qty;
+        if (r.qcStatus === 'ACCEPT') acceptedRows += 1;
+      });
+
+      return [
+        `EASTERN METAL INDUSTRIES LLC (IMS-FAB-F02-01)`,
+        `Daily Production SQM Report — ${dateLabel}`,
+        `----------------------------------------`,
+        `• PUR Panel: ${byCat.PUR.toFixed(2)} m² (${qtyByCat.PUR} pcs)`,
+        `• PIR Panel: ${byCat.PIR.toFixed(2)} m² (${qtyByCat.PIR} pcs)`,
+        `• Tile Panel: ${byCat.TILE.toFixed(2)} m² (${qtyByCat.TILE} pcs)`,
+        `• Single Profile Sheet: ${byCat.SINGLE.toFixed(2)} m² (${qtyByCat.SINGLE} pcs)`,
+        `----------------------------------------`,
+        `TOTAL AREA: ${totalSqm.toFixed(2)} m²`,
+        `TOTAL QUANTITY: ${totalQty.toLocaleString()} pcs (${dateRows.length} rows)`,
+        `QC ACCEPTED: ${acceptedRows} / ${dateRows.length} rows`
+      ].join('\n');
+    }
+
+    function copyTextViaFallbackTextarea(text) {
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      temp.setAttribute('readonly', '');
+      temp.style.position = 'fixed';
+      temp.style.left = '-9999px';
+      document.body.appendChild(temp);
+      temp.select();
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } catch (e) {
+        copied = false;
+      }
+      document.body.removeChild(temp);
+      return copied;
+    }
+
+    async function shareDateSummary() {
+      const summaryText = buildFormattedDateSqmReportText();
+      const dateLabel = selectedDate === 'ALL' ? 'All Dates' : getSelectedDateDisplayLabel();
+      const copied = copyTextViaFallbackTextarea(summaryText);
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: `EMI Production SQM Report — ${dateLabel}`,
+            text: summaryText
+          });
+          recordAuditEvent('REPORT_SHARED', `Shared SQM summary for ${dateLabel}`);
+          showToast('📤 Date SQM Report shared!');
+          return;
+        } catch (shareErr) {
+          if (shareErr && shareErr.name === 'AbortError') return;
+        }
+      }
+
+      if (copied) {
+        recordAuditEvent('REPORT_COPIED', `Copied SQM summary for ${dateLabel}`);
+        showToast('📤 Date SQM Report copied to clipboard — ready to paste in WhatsApp/Email!');
+      } else {
+        showToast('⚠️ Could not access clipboard — check browser permissions');
+      }
+    }
+
+    function exportCsv() {
+      const filtered = getTableFilteredRows();
+      const headers = ['SN', 'CATEGORY', 'DATE', 'SALES_ORDER', 'CUSTOMER', 'PRODUCT', 'L', 'W', 'PTT', 'QTY', 'SQM', 'SHEET_BOTTOM', 'SHEET_TOP', 'CHEMICAL', 'OPERATOR', 'DEN', 'REWORK', 'QC_STATUS'];
+      const csvRows = [headers.join(',')];
+
+      filtered.forEach((r, idx) => {
+        const sqm = calcRowSqm(r).toFixed(3);
+        const vals = [
+          idx + 1, r.category, r.date, r.so, r.customer, r.product,
+          r.L, r.W, r.ptt, r.qty, sqm, r.sheetBot, r.sheetTop,
+          r.chem, r.operator, r.den, r.rework, r.qcStatus
+        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`);
+        csvRows.push(vals.join(','));
+      });
+
+      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeStamp = selectedDate === 'ALL' ? 'All_Dates' : getSelectedDateDisplayLabel().replace(/[^a-zA-Z0-9]/g, '_');
+      a.download = `EMI_Production_QC_Report_${safeStamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      recordAuditEvent('CSV_EXPORTED', `Exported ${filtered.length} rows (${safeStamp})`);
+      showToast('📥 Excel CSV file downloaded!');
+    }
+
+    function exportBackupJson() {
+      const payload = {
+        company: 'Eastern Metal Industries LLC',
+        docCode: 'IMS-FAB-F02-01',
+        exportedAt: new Date().toISOString(),
+        totalRecords: rows.length,
+        records: rows
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.download = `EMI_Daily_QC_Backup_${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      recordAuditEvent('BACKUP_SAVED', `Saved JSON backup (${rows.length} records)`);
+      showToast(`💾 Full Backup saved (${rows.length} records) — ready to share!`);
+    }
+
+    function importBackupJson(event) {
+      const file = event.target?.files?.[0];
+      if (!file) return;
+      if (file.size > MAX_JSON_BYTES) {
+        showToast('⚠️ Backup file exceeds 15 MB limit');
+        event.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => {
+        showToast('⚠️ Error reading backup file');
+      };
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(String(e.target?.result || '{}'));
+          const list = Array.isArray(parsed) ? parsed : parsed.records;
+          if (!Array.isArray(list) || list.length === 0) {
+            showToast('⚠️ Invalid or empty backup file');
+            return;
+          }
+          const seenIds = new Set();
+          rows = list.map((item, idx) => {
+            const norm = normalizeRow(item, idx);
+            while (seenIds.has(norm.id)) {
+              norm.id = Number(norm.id) + 1 + idx;
+            }
+            seenIds.add(norm.id);
+            return norm;
+          });
+          currentPage = 1;
+          saveData('BACKUP_LOADED');
+          syncDateFilterOptions();
+          renderAll();
+          recordAuditEvent('BACKUP_LOADED', `Restored ${rows.length} records from ${file.name}`);
+          showToast(`📂 Loaded ${rows.length} records from team backup file — syncing live!`);
+        } catch (err) {
+          console.warn('Backup JSON parse warning:', err);
+          showToast('⚠️ Could not parse backup JSON file');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    function printProductionReport() {
+      try {
+        openPrintSheetModal();
+      } catch (modalErr) {
+        console.error('Print sheet modal error:', modalErr);
+        showToast('⚠️ Use Ctrl+P / Cmd+P or browser Print menu');
+      }
+    }
+
+    function openPrintSheetModal() {
+      const modal = document.getElementById('printSheetModal');
+      const content = document.getElementById('printSheetContent');
+      const bannerEl = document.getElementById('printSheetStatusBanner');
+      if (!modal || !content) return;
+      if (bannerEl) bannerEl.style.display = 'none';
+
+      const filtered = getTableFilteredRows();
+      const titleText = document.getElementById('isoReportTitle')?.textContent || 'DAILY PANEL PRODUCTION AND INSPECTION REPORT';
+      const dateLabel = selectedDate === 'ALL' ? 'All Production Dates' : getSelectedDateDisplayLabel();
+      const totalSqm = filtered.reduce((sum, r) => sum + calcRowSqm(r), 0);
+      const totalQty = filtered.reduce((sum, r) => sum + sanitizeNonNeg(r.qty, 0), 0);
+
+      const rowsHtml = filtered.map((r, idx) => {
+        const sqm = calcRowSqm(r);
+        return `<tr>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${idx + 1}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.category)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.date)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center; font-weight:700;">${escapeHtml(r.so)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.customer)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.product)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${r.L}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${r.W}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${r.ptt}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center; font-weight:700;">${r.qty}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center; font-weight:800; background:#FFFBEB;">${sqm.toFixed(2)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.sheetBot)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.sheetTop)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.chem)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${escapeHtml(r.operator)}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${r.den}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center;">${r.rework}</td>
+          <td style="border:1px solid #64748B; padding:4px 5px; text-align:center; font-weight:700;">${escapeHtml(r.qcStatus)}</td>
+        </tr>`;
+      }).join('');
+
+      content.innerHTML = `
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; border-bottom:1.5px solid #334155; padding-bottom:8px; margin-bottom:8px;">
+          <div>
+            <div style="font-size:13.5px; font-weight:800; color:#3E2A1E;">EASTERN METAL INDUSTRIES LLC — ${escapeHtml(titleText)}</div>
+            <div style="font-size:11.5px; color:#334155; margin-top:3px;">
+              Date Filter: <strong>${escapeHtml(dateLabel)}</strong> • Rows: <strong>${filtered.length}</strong> • Total QTY: <strong>${totalQty.toLocaleString()} pcs</strong> • Total SQM: <strong>${totalSqm.toFixed(2)} m²</strong>
+            </div>
+          </div>
+          <div style="font-size:11px; font-weight:700; color:#475569; text-align:right;">
+            Doc Code: IMS-FAB-F02-01 • Rev: 01<br/>Printed: ${escapeHtml(new Date().toLocaleString())}
+          </div>
+        </div>
+        <table style="width:100%; border-collapse:collapse; font-size:10.5px;">
+          <thead>
+            <tr style="background:#E2E8F0; color:#0F172A;">
+              <th style="border:1px solid #64748B; padding:4px 5px;">SN</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">CAT</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">DATE</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">SO / WO</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">CUSTOMER</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">PRODUCT</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">L</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">W</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">PTT</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">QTY</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">SQM</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">SHEET BOT</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">SHEET TOP</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">CHEM</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">OPERATOR</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">DEN</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">REWORK</th>
+              <th style="border:1px solid #64748B; padding:4px 5px;">QC</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml || '<tr><td colspan="18" style="padding:14px; text-align:center; color:#64748B;">No rows in current filter</td></tr>'}</tbody>
+        </table>
+      `;
+
+      modal.classList.add('open');
+    }
+
+    function closePrintSheetModal() {
+      document.getElementById('printSheetModal')?.classList.remove('open');
+    }
+
+    function triggerPrintSheetNow() {
+      const sheetEl = document.getElementById('printSheetContent');
+      const bannerEl = document.getElementById('printSheetStatusBanner');
+      if (!sheetEl) {
+        showToast('⚠️ Print sheet content is not ready');
+        return;
+      }
+
+      const titleText = document.getElementById('isoReportTitle')?.textContent || 'DAILY PANEL PRODUCTION AND INSPECTION REPORT';
+      const printableHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EMI Print Sheet — ${escapeHtml(titleText)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: Arial, Helvetica, sans-serif; background: #FFFFFF; color: #0F172A; padding: 12px; font-size: 10px; }
+    .print-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; padding: 8px 12px; background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; }
+    .print-btn { padding: 7px 14px; border-radius: 6px; border: 1px solid #B45309; background: #E69F45; color: #23170E; font-weight: 800; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; table-layout: auto; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; break-inside: avoid; }
+    @media print {
+      .print-toolbar { display: none !important; }
+      body { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-toolbar">
+    <strong style="font-size:12px; color:#3E2A1E;">EASTERN METAL INDUSTRIES LLC — A4 LANDSCAPE PRINT REPORT</strong>
+    <button type="button" class="print-btn" onclick="window.print()">🖨️ Print Now</button>
+  </div>
+  ${sheetEl.innerHTML}
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        try { window.focus(); window.print(); } catch (e) {}
+      }, 150);
+    });
+  </` + `script>
+</body>
+</html>`;
+
+      let printWin = null;
+      try {
+        printWin = window.open('', '_blank');
+      } catch (openErr) {
+        printWin = null;
+      }
+
+      if (printWin && printWin.document) {
+        try {
+          printWin.document.open();
+          printWin.document.write(printableHtml);
+          printWin.document.close();
+          if (bannerEl) {
+            bannerEl.style.display = 'none';
+          }
+          recordAuditEvent('PRINT_SHEET', `Opened A4 print sheet for ${titleText}`);
+          showToast('🖨️ A4 Print sheet opened');
+          return;
+        } catch (writeErr) {
+          console.warn('Print window write fallback:', writeErr);
+        }
+      }
+
+      try {
+        window.focus();
+        if (typeof window.print === 'function') {
+          window.print();
+        }
+      } catch (e) {
+        console.warn('Direct print warning:', e);
+      }
+
+      if (bannerEl) {
+        bannerEl.style.display = 'block';
+        bannerEl.innerHTML = '💡 Browser preview blocked pop-up/print dialog. Use <strong>Ctrl+P</strong> (Windows) or <strong>Cmd+P</strong> (Mac) while this report is open, or use your browser\'s <strong>Print</strong> option.';
+      }
+      recordAuditEvent('PRINT_SHEET_FALLBACK', `Triggered fallback print for ${titleText}`);
+      showToast('🖨️ Use Ctrl+P / Cmd+P or browser Print to print sheet');
+    }
+
+    function syncMobileHeadingPopup() {
+      const titleEl = document.getElementById('mobilePopupHeadingText');
+      const dateEl = document.getElementById('mobilePopupDateLabel');
+      const sqmEl = document.getElementById('mobilePopupSqmLabel');
+      const sideSummaryEl = document.getElementById('mobileSideActiveSummary');
+      const isoTitle = document.getElementById('isoReportTitle')?.textContent || 'DAILY PANEL PRODUCTION REPORT';
+      const catLabel = selectedCategory === 'ALL' ? 'ALL' : CATEGORY_META[selectedCategory]?.short || selectedCategory;
+      const dateDisplay = getSelectedDateDisplayLabel();
+
+      if (titleEl) {
+        titleEl.textContent = `EMI [${catLabel}] • ${isoTitle.replace('DAILY PANEL PRODUCTION AND INSPECTION REPORT - ', '')}`;
+      }
+      if (dateEl) {
+        dateEl.textContent = `Date: ${dateDisplay}`;
+      }
+      if (sqmEl) {
+        const dateRows = getDateFilteredRows();
+        const totalSqm = dateRows.reduce((sum, r) => sum + calcRowSqm(r), 0);
+        sqmEl.textContent = `${totalSqm.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`;
+      }
+      if (sideSummaryEl) {
+        sideSummaryEl.textContent = `${catLabel} • ${dateDisplay}`;
+      }
+      document.querySelectorAll('[data-side-cat]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.sideCat === selectedCategory);
+      });
+    }
+
+    function openMobileSideMenu() {
+      syncMobileHeadingPopup();
+      const backdrop = document.getElementById('mobileSideBackdrop');
+      const menu = document.getElementById('mobileSideMenu');
+      if (backdrop) backdrop.classList.add('open');
+      if (menu) {
+        menu.scrollTop = 0;
+        menu.classList.add('open');
+      }
+      if (window.innerWidth <= 768) {
+        document.body.style.overflow = 'hidden';
+      }
+    }
+
+    function closeMobileSideMenu() {
+      document.getElementById('mobileSideBackdrop')?.classList.remove('open');
+      document.getElementById('mobileSideMenu')?.classList.remove('open');
+      document.body.style.overflow = '';
+    }
+
+    function toggleMobileHeadingDrawer() {
+      const drawer = document.getElementById('mobilePopupDrawer');
+      const btn = document.getElementById('mobilePopupExpandBtn');
+      if (!drawer) return;
+      const isOpen = drawer.classList.toggle('open');
+      if (btn) btn.textContent = isOpen ? '▲' : '▼';
+    }
+
+    function hideMobileHeadingPopup() {
+      const popup = document.getElementById('mobileHeadingPopup');
+      if (!popup) return;
+      popup.style.display = 'none';
+      showToast('Heading popup hidden — tap to reopen', () => {
+        popup.style.display = '';
+      });
+    }
+
+    function initMovableMobilePopup() {
+      const popup = document.getElementById('mobileHeadingPopup');
+      const handle = document.getElementById('mobilePopupDragHandle');
+      if (!popup || !handle) return;
+
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origLeft = 12;
+      let origTop = 66;
+
+      const beginDrag = (clientX, clientY) => {
+        const rect = popup.getBoundingClientRect();
+        popup.classList.add('floating');
+        origLeft = rect.left;
+        origTop = rect.top;
+        popup.style.left = `${origLeft}px`;
+        popup.style.top = `${origTop}px`;
+        popup.style.right = 'auto';
+        startX = clientX;
+        startY = clientY;
+        dragging = true;
+      };
+
+      const moveDrag = (clientX, clientY) => {
+        if (!dragging) return;
+        const dx = clientX - startX;
+        const dy = clientY - startY;
+        const maxLeft = Math.max(8, window.innerWidth - popup.offsetWidth - 8);
+        const maxTop = Math.max(54, window.innerHeight - popup.offsetHeight - 12);
+        const nextLeft = Math.min(maxLeft, Math.max(8, origLeft + dx));
+        const nextTop = Math.min(maxTop, Math.max(54, origTop + dy));
+        popup.style.left = `${nextLeft}px`;
+        popup.style.top = `${nextTop}px`;
+      };
+
+      const endDrag = () => {
+        dragging = false;
+      };
+
+      handle.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) {
+          beginDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+
+      window.addEventListener('touchmove', (e) => {
+        if (dragging && e.touches.length === 1) {
+          e.preventDefault();
+          moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: false });
+
+      window.addEventListener('touchend', endDrag);
+      window.addEventListener('touchcancel', endDrag);
+
+      handle.addEventListener('mousedown', (e) => {
+        beginDrag(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (dragging) moveDrag(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('mouseup', endDrag);
+
+      window.addEventListener('resize', () => {
+        if (!popup.classList.contains('floating')) return;
+        const maxLeft = Math.max(8, window.innerWidth - popup.offsetWidth - 8);
+        const maxTop = Math.max(54, window.innerHeight - popup.offsetHeight - 12);
+        const curLeft = parseFloat(popup.style.left) || 12;
+        const curTop = parseFloat(popup.style.top) || 66;
+        popup.style.left = `${Math.min(maxLeft, Math.max(8, curLeft))}px`;
+        popup.style.top = `${Math.min(maxTop, Math.max(54, curTop))}px`;
+      });
+    }
+
+    function renderAll() {
+      updateHeaderRecordBadge();
+      renderSummaryAndCards();
+      renderTable();
+      syncMobileHeadingPopup();
+      if (graph1Open) renderPrimaryGraph();
+      if (graph2Open) renderExtraGraph();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadAuditLogs();
+      loadData();
+      syncDateFilterOptions();
+      initMovableMobilePopup();
+      renderAll();
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        if (document.getElementById('mobileSideMenu')?.classList.contains('open')) {
+          closeMobileSideMenu();
+        } else if (document.getElementById('cloudSyncModal')?.classList.contains('open')) {
+          closeCloudSyncModal();
+        } else if (document.getElementById('printSheetModal')?.classList.contains('open')) {
+          closePrintSheetModal();
+        } else if (document.getElementById('restoreConfirmModal')?.classList.contains('open')) {
+          closeRestoreDefaultModal();
+        } else if (document.getElementById('auditLogModal')?.classList.contains('open')) {
+          closeAuditLogModal();
+        } else if (document.getElementById('secureDeleteModal')?.classList.contains('open')) {
+          closeSecureDeleteModal();
+        } else if (document.getElementById('editRowModal')?.classList.contains('open')) {
+          closeEditModal();
+        } else if (document.getElementById('pasteModal')?.classList.contains('open')) {
+          closePasteModal();
+        }
+      });
+    });
+  </script>
+</body>
+</html>
